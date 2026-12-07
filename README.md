@@ -4,6 +4,8 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688) ![LangChain](https://img.shields.io/badge/LangChain-1.x-1C3C3C)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black) ![Postgres](https://img.shields.io/badge/Neon-Postgres-00E599) ![Groq](https://img.shields.io/badge/LLM-Groq%20(free)-F55036)
 
+**Live (private dashboard, password protected):** https://applypilot-osamaayub.vercel.app
+
 Every morning ApplyPilot reads job boards, keeps the roles that fit you (here: **Islamabad or remote-from-Pakistan**, full-stack and AI),
 scores each one against your resume, writes a cover letter, tailors your resume, and **emails the application** when the posting
 asks for one. Everything else is ready to send in one click.
