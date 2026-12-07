@@ -1,4 +1,7 @@
-"""FastAPI dependencies: the agent (built once, on first use) and the two kinds of caller authentication."""
+"""FastAPI dependencies: the agent (built once, on first use) and caller authentication.
+
+Three layers: frontend_only (the request comes from the ApplyPilot frontend, Vercel OIDC), signed_in (the
+person using it has signed in: X-Session-Token) and cron_only (Vercel Cron's CRON_SECRET)."""
 
 import hmac
 import logging
@@ -9,6 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from app.core.config import get_settings
 from app.core.security import OidcVerifier, Unauthorized, bearer
 from app.services.agent import Agent, AgentError
+from app.services.auth import Auth
 
 log = logging.getLogger("applypilot")
 
@@ -59,6 +63,24 @@ def cron_only(request: Request, authorization: Annotated[str | None, Header()] =
 
 
 AgentDep = Annotated[Agent, Depends(get_agent)]
+
+
+def get_auth(a: AgentDep) -> Auth:
+    return Auth(a.store)
+
+
+AuthDep = Annotated[Auth, Depends(get_auth)]
+
+
+def signed_in(auth: AuthDep, x_session_token: Annotated[str | None, Header()] = None) -> dict:
+    """The owner's session, from the token the frontend keeps in an httpOnly cookie."""
+    user = auth.me(x_session_token)
+    if not user:
+        raise HTTPException(401, "Please sign in")
+    return user
+
+
+UserDep = Annotated[dict, Depends(signed_in)]
 
 
 def http_error(e: AgentError) -> HTTPException:

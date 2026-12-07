@@ -5,7 +5,7 @@ import { requireSession } from "@/lib/server/session";
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  await requireSession();
+  const me = await requireSession();
   return (
     <>
       <header className="sticky top-0 z-10 border-b border-white/5 bg-[#06070d]/70 backdrop-blur-xl">
@@ -18,7 +18,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <Link href="/" className="hover:text-white">Jobs</Link>
             <Link href="/import" className="hover:text-white">Add a job</Link>
             <Link href="/settings" className="hover:text-white">Resume and settings</Link>
-            <form action={logout}><button className="text-slate-500 hover:text-white">Sign out</button></form>
+            <form action={logout} className="flex items-center gap-3">
+              <span className="hidden text-xs text-slate-500 md:inline">{me.email}</span>
+              <button className="text-slate-500 hover:text-white">Sign out</button>
+            </form>
           </nav>
         </div>
       </header>

@@ -26,4 +26,3 @@ jobs:
         with: { node-version: 22 }
       - run: npm install
       - run: npm run typecheck && npm run lint && npm run build
-        env: { SESSION_SECRET: "ci-only-secret-ci-only-secret-0000", APP_PASSWORD: "ci" }

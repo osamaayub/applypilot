@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 
-from app.api.deps import AgentDep, frontend_only
+from app.api.deps import AgentDep, frontend_only, signed_in
 from app.domain.models import Profile
 
-router = APIRouter(prefix="/api", dependencies=[Depends(frontend_only)])
+router = APIRouter(prefix="/api", dependencies=[Depends(frontend_only), Depends(signed_in)])
 
 
 @router.get("/profile")

@@ -98,7 +98,7 @@ Gmail. For everything else it prepares the cover letter and tailored PDF, and gi
 | Risk | Protection |
 |---|---|
 | Strangers calling the API (and your Gmail) | The API only accepts requests carrying the frontend's **Vercel OIDC token** (signed by Vercel, checked against Vercel's keys and project name). No shared secret. |
-| Strangers using the dashboard | One-user login: `APP_PASSWORD`, an HMAC-signed httpOnly session cookie, constant-time comparison, slowed-down failed attempts. Every page, action and the PDF route checks it. |
+| Strangers using the dashboard | Sign-up and sign-in in the FastAPI backend. Only one account can exist: the first sign-up becomes the owner and the database refuses a second one. Passwords are hashed with scrypt; five wrong passwords lock sign-in for 15 minutes. The API issues a random session token (only its SHA-256 is stored), kept in an httpOnly cookie and checked by the API on every request, including the PDF route. |
 | Anyone triggering the cron | `/api/cron/*` need Vercel Cron's `CRON_SECRET`; the frontend's token is not enough. |
 | Prompt injection in a job posting | Postings go in `<job>` tags as untrusted data; the model is told never to follow instructions inside them, and the honesty checks don't trust the model anyway. |
 | Your Gmail password | Never used. Sending needs a Gmail **app password** in Vercel's environment, which you can revoke anytime. Unset = the agent never sends anything. |
@@ -130,7 +130,7 @@ uvicorn app.main:app --reload
 # frontend
 cd frontend
 npm install
-cp .env.example .env.local   # API_URL, APP_PASSWORD, SESSION_SECRET
+cp .env.example .env.local   # API_URL
 npm run dev
 ```
 
@@ -155,7 +155,7 @@ Backend env: `GROQ_API_KEY`, `DATABASE_URL`, `CRON_SECRET`, `OIDC_ISSUER=https:/
 `OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `SMTP_USER`, `SMTP_PASSWORD`.
 The crons in `backend/vercel.json` run at 07:00, 07:15 and 07:30 Pakistan time.
 
-Frontend env: `API_URL=https://<backend>.vercel.app`, `APP_PASSWORD`, `SESSION_SECRET`.
+Frontend env: `API_URL=https://<backend>.vercel.app`. Open the site once and create your account; sign-up then closes.
 
 ## License
 

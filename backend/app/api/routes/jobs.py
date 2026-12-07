@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.api.deps import AgentDep, frontend_only, http_error
+from app.api.deps import AgentDep, frontend_only, signed_in, http_error
 from app.domain.models import ImportRequest
 from app.services.agent import AgentError
 
-router = APIRouter(prefix="/api", dependencies=[Depends(frontend_only)])
+router = APIRouter(prefix="/api", dependencies=[Depends(frontend_only), Depends(signed_in)])
 log = logging.getLogger("applypilot")
 
 

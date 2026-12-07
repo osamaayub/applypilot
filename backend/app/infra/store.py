@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS applications (
   job_id text PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, data jsonb NOT NULL, status text NOT NULL,
   applied_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS events (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), kind text NOT NULL, message text NOT NULL);
+-- One owner only: "owner" is always true and unique, so a second row can never be inserted.
+CREATE TABLE IF NOT EXISTS users (
+  id serial PRIMARY KEY, owner boolean NOT NULL DEFAULT true UNIQUE CHECK (owner), email text NOT NULL UNIQUE,
+  password_hash text NOT NULL, failed_logins int NOT NULL DEFAULT 0, locked_until timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now());
 """
 
 
@@ -37,6 +44,14 @@ class Store(Protocol):
     def applied_today(self) -> int: ...
     def log(self, kind: str, message: str) -> None: ...
     def events(self, limit: int = 30) -> list[dict]: ...
+    # auth (one owner account, hashed session tokens)
+    def has_user(self) -> bool: ...
+    def create_owner(self, email: str, password_hash: str) -> int | None: ...
+    def get_user(self, email: str) -> dict | None: ...
+    def set_login_failures(self, user_id: int, failed: int, locked_until: datetime | None) -> None: ...
+    def create_session(self, token_hash: str, user_id: int, expires_at: datetime) -> None: ...
+    def session_user(self, token_hash: str) -> dict | None: ...
+    def delete_session(self, token_hash: str) -> None: ...
 
 
 def _day_start() -> datetime:
@@ -52,6 +67,8 @@ class MemoryStore:
         self.sending: set[str] = set()
         self._events: list[dict] = []
         self._lock = threading.Lock()
+        self.users: dict[str, dict] = {}
+        self.sessions: dict[str, dict] = {}
 
     def get_profile(self):
         return self.profile
@@ -102,6 +119,38 @@ class MemoryStore:
 
     def events(self, limit=30):
         return list(reversed(self._events))[:limit]
+
+    def has_user(self):
+        return bool(self.users)
+
+    def create_owner(self, email, password_hash):
+        with self._lock:
+            if self.users:
+                return None
+            self.users[email] = {"id": 1, "email": email, "password_hash": password_hash, "failed_logins": 0, "locked_until": None}
+            return 1
+
+    def get_user(self, email):
+        u = self.users.get(email)
+        return dict(u) if u else None
+
+    def set_login_failures(self, user_id, failed, locked_until):
+        for u in self.users.values():
+            if u["id"] == user_id:
+                u.update(failed_logins=failed, locked_until=locked_until)
+
+    def create_session(self, token_hash, user_id, expires_at):
+        self.sessions[token_hash] = {"user_id": user_id, "expires_at": expires_at}
+
+    def session_user(self, token_hash):
+        s = self.sessions.get(token_hash)
+        if not s or s["expires_at"] <= datetime.now(timezone.utc):
+            return None
+        u = next((u for u in self.users.values() if u["id"] == s["user_id"]), None)
+        return {"id": u["id"], "email": u["email"]} if u else None
+
+    def delete_session(self, token_hash):
+        self.sessions.pop(token_hash, None)
 
 
 class PgStore:
@@ -187,3 +236,30 @@ class PgStore:
     def events(self, limit=30):
         rows = self._q("SELECT at, kind, message FROM events ORDER BY id DESC LIMIT %s", (limit,), "all")
         return [{"at": r[0].isoformat(), "kind": r[1], "message": r[2]} for r in rows]
+
+    def has_user(self):
+        return self._q("SELECT 1 FROM users LIMIT 1", fetch="one") is not None
+
+    def create_owner(self, email, password_hash):
+        r = self._q("INSERT INTO users (email, password_hash) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING id",
+                    (email, password_hash), "one")
+        return r[0] if r else None
+
+    def get_user(self, email):
+        r = self._q("SELECT id, email, password_hash, failed_logins, locked_until FROM users WHERE email = %s", (email,), "one")
+        return dict(zip(("id", "email", "password_hash", "failed_logins", "locked_until"), r)) if r else None
+
+    def set_login_failures(self, user_id, failed, locked_until):
+        self._q("UPDATE users SET failed_logins = %s, locked_until = %s WHERE id = %s", (failed, locked_until, user_id))
+
+    def create_session(self, token_hash, user_id, expires_at):
+        self._q("DELETE FROM sessions WHERE expires_at < now()")
+        self._q("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)", (token_hash, user_id, expires_at))
+
+    def session_user(self, token_hash):
+        r = self._q("""SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+                       WHERE s.token_hash = %s AND s.expires_at > now()""", (token_hash,), "one")
+        return {"id": r[0], "email": r[1]} if r else None
+
+    def delete_session(self, token_hash):
+        self._q("DELETE FROM sessions WHERE token_hash = %s", (token_hash,))

@@ -58,3 +58,22 @@ def test_concurrent_apply_sends_exactly_once(pg_agent):
 def test_events(pg_agent):
     pg_agent.store.log("test", "hello")
     assert pg_agent.store.events(5)[0]["message"] == "hello"
+
+
+def test_only_one_owner_and_sessions(pg_agent):
+    from app.domain.auth import token_hash
+    from app.services.auth import Auth, AuthError
+
+    store = pg_agent.store
+    store._q("TRUNCATE users CASCADE")
+    auth = Auth(store)
+    s = auth.signup("me@example.com", "a long password")
+    assert store.create_owner("other@example.com", "x") is None  # the database refuses a second account
+    try:
+        auth.signup("other@example.com", "a long password")
+    except AuthError as e:
+        assert e.status == 403
+    assert auth.me(s.token)["email"] == "me@example.com"
+    assert store._q("SELECT count(*) FROM sessions WHERE token_hash = %s", (token_hash(s.token),), "one")[0] == 1
+    auth.logout(s.token)
+    assert auth.me(s.token) is None
