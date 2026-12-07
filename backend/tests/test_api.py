@@ -1,0 +1,65 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from tests.conftest import job
+
+
+class Deny:
+    def __call__(self, token):
+        from app.security import Unauthorized
+
+        if token != "good":
+            raise Unauthorized("no")
+
+
+@pytest.fixture
+def client(agent):
+    app.state.agent = agent
+    app.state.auth = Deny()
+    app.state.cron_secret = "cron-test"
+    yield TestClient(app)
+    for k in ("agent", "auth", "cron_secret"):
+        if hasattr(app.state, k):
+            delattr(app.state, k)
+
+
+H = {"Authorization": "Bearer good"}
+
+
+def test_health_is_public(client):
+    assert client.get("/api/health").status_code == 200
+
+
+def test_everything_else_needs_the_frontend_token(client):
+    for method, path in [("get", "/api/profile"), ("get", "/api/jobs"), ("post", "/api/jobs/refresh"), ("post", "/api/jobs/j1/apply")]:
+        assert getattr(client, method)(path).status_code == 401
+        assert getattr(client, method)(path, headers={"Authorization": "Bearer forged"}).status_code == 401
+
+
+def test_cron_needs_its_secret(client):
+    assert client.get("/api/cron/refresh").status_code == 401
+    assert client.get("/api/cron/refresh", headers=H).status_code == 401  # the frontend token is not enough
+    assert client.get("/api/cron/refresh", headers={"Authorization": "Bearer cron-test"}).status_code == 200
+
+
+def test_full_flow(client, agent):
+    agent.store.upsert_jobs([job()])
+    assert client.get("/api/jobs", headers=H).json()[0]["has_email"] is True
+    r = client.post("/api/jobs/j1/prepare", headers=H)
+    assert r.status_code == 200 and r.json()["score"] == 75
+    r = client.put("/api/jobs/j1/letter", headers=H, json={"cover_letter": "Dear team, I built React apps at SensViz and led 77 people. " * 2})
+    assert r.status_code == 200 and r.json()["tailored"]["notes"]  # the edit is checked too
+    pdf = client.get("/api/jobs/j1/resume.pdf", headers=H)
+    assert pdf.headers["content-type"] == "application/pdf" and pdf.content[:4] == b"%PDF"
+    assert client.post("/api/jobs/j1/apply", headers=H).json()["status"] == "applied"
+    assert client.get("/api/status", headers=H).json()["applied_today"] == 1
+    assert client.post("/api/jobs/nope/prepare", headers=H).status_code == 404
+
+
+def test_profile_roundtrip(client):
+    p = client.get("/api/profile", headers=H).json()
+    p["preferences"]["autopilot"] = True
+    assert client.put("/api/profile", headers=H, json=p).json()["preferences"]["autopilot"] is True
+    p["preferences"]["daily_apply_cap"] = 999
+    assert client.put("/api/profile", headers=H, json=p).status_code == 422

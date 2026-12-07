@@ -1,2 +1,122 @@
-# applypilot
-AI job application agent: finds Islamabad/remote jobs, scores the fit, writes the cover letter, tailors the resume honestly and applies by email. FastAPI + LangChain + Groq + Next.js.
+# ApplyPilot: an AI agent that applies for jobs, honestly
+
+[![CI](https://github.com/osamaayub/applypilot/actions/workflows/ci.yml/badge.svg)](https://github.com/osamaayub/applypilot/actions/workflows/ci.yml)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688) ![LangChain](https://img.shields.io/badge/LangChain-1.x-1C3C3C)
+![Next.js](https://img.shields.io/badge/Next.js-16-black) ![Postgres](https://img.shields.io/badge/Neon-Postgres-00E599) ![Groq](https://img.shields.io/badge/LLM-Groq%20(free)-F55036)
+
+Every morning ApplyPilot reads job boards, keeps the roles that fit you (here: **Islamabad or remote-from-Pakistan**, full-stack and AI),
+scores each one against your resume, writes a cover letter, tailors your resume, and **emails the application** when the posting
+asks for one. Everything else is ready to send in one click.
+
+The hard part isn't generating text. It's making sure the agent **never lies on your behalf**. So the model writes, and plain Python
+decides what survives:
+
+| The model tries to... | What the code does |
+|---|---|
+| Claim a requirement with a made-up quote | The quote must appear in your resume, or the requirement counts as missing |
+| Reword a bullet and add "GraphQL" or change 1,200 to 9,999 | Any new number or technology reverts that bullet to your original words |
+| Write "I led a team of 12" in the cover letter | Sentences with numbers or technologies you don't have are removed |
+| Decide the score | The score is computed in code: must = 3, nice = 1, partial = half, a missing must-have caps it at 69 |
+| Send the same application twice (cron + a click) | An atomic `prepared → sending` update in Postgres: only one sender wins |
+
+Every change is listed in the dashboard ("Kept your original wording for one bullet (added technologies ['graphql'])").
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph daily["Vercel Cron, every morning"]
+    R[refresh] --> P[prepare] --> A[apply]
+  end
+  S[(RemoteOK, Remotive, Arbeitnow,<br/>We Work Remotely, Greenhouse,<br/>Lever, Ashby boards)] --> R
+  I[Pasted LinkedIn / Indeed / Upwork job] --> DB
+  R -->|location + role filter,<br/>quick stack score| DB[(Neon Postgres)]
+  P --> M[LangChain + Groq:<br/>match, cover letter, tailor] --> H{Honesty checks<br/>in Python} --> DB
+  A -->|posting asks for email,<br/>score high enough,<br/>under daily cap| G[Your Gmail, SMTP]
+  DB --> UI[Next.js dashboard]
+```
+
+Each cron step is its own request, so every step fits inside Vercel's 60-second function limit.
+
+**Where it applies automatically, and where it doesn't.** Greenhouse, Lever and Ashby accept application submissions only with the
+*employer's* private API key, and their forms use CAPTCHAs, which this agent will not get around. LinkedIn, Indeed and Upwork
+forbid automated applying. So the agent auto-applies only by **email**, to postings that ask for applications by email, from your own
+Gmail. For everything else it prepares the cover letter and tailored PDF, and gives you the apply link.
+
+## Features
+
+- **Job sources**: RemoteOK, Remotive, Arbeitnow, We Work Remotely, plus any Greenhouse, Lever or Ashby company boards you list. One broken source never stops the others.
+- **Location filter** for Pakistan: Islamabad and Rawalpindi on-site, remote roles open worldwide, APAC, Asia or Pakistan; rejects "US only", "EU only" and similar, even when it's only said in the description.
+- **Import** any job by pasting its link and text (LinkedIn, Indeed, Upwork).
+- **Match** with verified quotes and a deterministic score.
+- **Cover letter** grounded in your resume (editable; edits are checked too).
+- **Tailored resume**: reordered skills and bullets, reworded in the job's language, rendered to a one-page PDF.
+- **Autopilot**: email applications every morning above your score threshold, with a daily cap.
+- **Activity log** of everything the agent did.
+
+## Security
+
+| Risk | Protection |
+|---|---|
+| Strangers calling the API (and your Gmail) | The API only accepts requests carrying the frontend's **Vercel OIDC token** (signed by Vercel, checked against Vercel's keys and project name). No shared secret. |
+| Strangers using the dashboard | One-user login: `APP_PASSWORD`, an HMAC-signed httpOnly session cookie, constant-time comparison, slowed-down failed attempts. Every page, action and the PDF route checks it. |
+| Anyone triggering the cron | `/api/cron/*` need Vercel Cron's `CRON_SECRET`; the frontend's token is not enough. |
+| Prompt injection in a job posting | Postings go in `<job>` tags as untrusted data; the model is told never to follow instructions inside them, and the honesty checks don't trust the model anyway. |
+| Your Gmail password | Never used. Sending needs a Gmail **app password** in Vercel's environment, which you can revoke anytime. Unset = the agent never sends anything. |
+| Your personal data in a public repo | Your resume lives only in your database. The repo ships an anonymized sample. |
+| Clickjacking, sniffing | CSP, `X-Frame-Options: DENY`, `nosniff`, HSTS, strict referrer policy, `noindex`. |
+
+## Stack and decisions
+
+| Choice | Why |
+|---|---|
+| FastAPI + LangChain structured output | Every AI answer is a validated Pydantic object, never text to parse |
+| Groq free tier (`openai/gpt-oss-120b`) | Free; Gemini or a local Ollama model are a one-line switch |
+| No vector store here | A resume is ~30 lines: the model sees all of it with ids, and quotes are verified against it. (FitScore, the sister project, shows the RAG version.) |
+| Retries with a 25 s timeout | Free models sometimes return output that doesn't fit the schema; three tries, still under 60 s |
+| fpdf2 for the PDF | Pure Python, tiny, fast in a serverless function |
+| Neon Postgres | Real database with atomic updates for at-most-once sending |
+
+## Run it locally
+
+```bash
+# backend
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt pytest
+cp .env.example .env   # add GROQ_API_KEY; leave DATABASE_URL empty for in-memory
+uvicorn app.main:app --reload
+
+# frontend
+cd frontend
+npm install
+cp .env.example .env.local   # API_URL, APP_PASSWORD, SESSION_SECRET
+npm run dev
+```
+
+Put your own resume in **Resume and settings** (JSON), or as `backend/app/resume_seed.json` for local runs (gitignored).
+
+## Tests
+
+```bash
+cd backend && pytest -q                       # 29 tests, no network, no API key
+TEST_DATABASE_URL=postgresql://... pytest -q  # + 3 on real Postgres (empties its tables: never production)
+```
+
+They cover the honesty rules (invented quotes, added numbers and technologies, cover letter claims), the Pakistan location filter,
+every source parser, a broken source, sending exactly once under 8 to 10 concurrent attempts, the daily cap and autopilot rules,
+the PDF, and API auth (OIDC and cron secret).
+
+## Deploy (Vercel + Neon, free tiers)
+
+Two Vercel projects from this repo: **backend** (root `backend`, Python) and **frontend** (root `frontend`, Next.js).
+
+Backend env: `GROQ_API_KEY`, `DATABASE_URL`, `CRON_SECRET`, `OIDC_ISSUER=https://oidc.vercel.com/<team>`,
+`OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `SMTP_USER`, `SMTP_PASSWORD`.
+The crons in `backend/vercel.json` run at 07:00, 07:15 and 07:30 Pakistan time.
+
+Frontend env: `API_URL=https://<backend>.vercel.app`, `APP_PASSWORD`, `SESSION_SECRET`.
+
+## License
+
+MIT

@@ -1,0 +1,167 @@
+{
+  "name": "Alex Morgan",
+  "headline": "Full-Stack Software Engineer | React, Next.js, Node.js, TypeScript",
+  "contact": [
+    "Islamabad, Pakistan (Open to Remote)",
+    "+92 300 0000000",
+    "alex.morgan@example.com",
+    "linkedin.com/in/alex-morgan-example",
+    "github.com/alex-example"
+  ],
+  "summary": "Full-Stack Software Engineer with 2+ years of experience building production web applications with React, Next.js, Node.js, TypeScript, MongoDB and PostgreSQL. Delivered measurable gains in performance, security and retention on multi-role platforms serving 500 to 1,000+ users. Experienced in REST APIs, authentication and RBAC, database indexing, Jest testing and LLM integrations (OpenAI, Anthropic) within Agile teams.",
+  "skills": [
+    {
+      "group": "Languages",
+      "items": [
+        "JavaScript (ES6+)",
+        "TypeScript",
+        "SQL",
+        "HTML5",
+        "CSS3"
+      ]
+    },
+    {
+      "group": "Frontend",
+      "items": [
+        "React",
+        "Next.js (SSR, App Router)",
+        "Redux Toolkit",
+        "Tailwind CSS",
+        "Material UI",
+        "Responsive Design"
+      ]
+    },
+    {
+      "group": "Backend",
+      "items": [
+        "Node.js",
+        "Express.js",
+        "REST APIs",
+        "JWT",
+        "OAuth2",
+        "Clerk RBAC",
+        "Server Actions"
+      ]
+    },
+    {
+      "group": "Databases",
+      "items": [
+        "PostgreSQL",
+        "MongoDB",
+        "Mongoose",
+        "MySQL",
+        "Database Indexing"
+      ]
+    },
+    {
+      "group": "DevOps & AI",
+      "items": [
+        "Docker",
+        "AWS (EC2, S3)",
+        "CI/CD",
+        "Jest",
+        "OpenAI",
+        "Anthropic",
+        "RAG",
+        "LangChain",
+        "Pinecone"
+      ]
+    },
+    {
+      "group": "Tools",
+      "items": [
+        "Git",
+        "GitHub",
+        "Postman",
+        "VS Code",
+        "Cursor",
+        "Agile/Scrum"
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "title": "Software Engineer",
+      "org": "SensViz, Enterprise Testing & Assessment Portal",
+      "location": "Lahore, Pakistan",
+      "dates": "Aug 2025 - Jul 2026",
+      "bullets": [
+        "Redesigned core settings and responsive navigation for a multi-role platform serving 500+ active users, reducing user-reported navigation friction by 40%.",
+        "Refactored React state management and component rendering with custom hooks, improving page rendering and data-loading performance by 30%.",
+        "Built a sortable, filterable Test Library with live search across 1,200+ assessment records, reducing organizer lookup time by 50%.",
+        "Introduced Jest unit-testing workflows across 4 release sprints, contributing to a 20% reduction in post-release production defects."
+      ]
+    },
+    {
+      "title": "Associate Software Engineer",
+      "org": "Cogilent Solutions, BrightSpyre Recruitment Portal",
+      "location": "Islamabad, Pakistan",
+      "dates": "Feb 2025 - Jan 2026",
+      "bullets": [
+        "Enhanced a Next.js recruitment platform serving 1,000+ monthly active users, increasing average session retention by 20%.",
+        "Implemented Clerk role-based access control (RBAC), reducing unauthorized API endpoint requests by 30%.",
+        "Reduced production bundle size by 25% through dynamic code splitting and asset optimization, raising Google Lighthouse performance scores by 18 points."
+      ]
+    },
+    {
+      "title": "MERN Stack Developer Intern",
+      "org": "IIFATECH",
+      "location": "Lahore, Pakistan",
+      "dates": "Aug 2024 - Oct 2024",
+      "bullets": [
+        "Developed a full-stack responsive job portal in an 8-week Agile sprint using React, Node.js, Express and MongoDB, processing 200+ candidate applications.",
+        "Implemented JWT authentication and server-side request validation for REST APIs, reducing authentication errors by 25%."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "DevFlow",
+      "org": "Next.js, TypeScript, MongoDB, NextAuth.js, Tailwind CSS, OpenAI",
+      "location": "",
+      "dates": "",
+      "bullets": [
+        "Architected a developer Q&A platform with server-side rendering, global search, and AI-generated answers using the OpenAI and Anthropic APIs.",
+        "Optimized MongoDB queries and Next.js Server Actions, improving question setup and lookup performance by 35%."
+      ]
+    },
+    {
+      "title": "Equigenix",
+      "org": "MERN Stack, TypeScript, React Hooks, MongoDB, AWS",
+      "location": "",
+      "dates": "",
+      "bullets": [
+        "Designed paginated assessment tables handling 500+ records with multi-field filtering and live search, cutting data retrieval time by 60%.",
+        "Optimized database indexing and REST API execution paths, reducing average server response time by 40%."
+      ]
+    },
+    {
+      "title": "Hair Transplant Lead Management System (HLMS)",
+      "org": "MERN Stack, TypeScript, Tailwind CSS",
+      "location": "",
+      "dates": "",
+      "bullets": [
+        "Protected 200+ active clinic user accounts by engineering secure password-reset workflows with tokens that expire after 15 minutes.",
+        "Resolved a critical production lead-creation bug within 24 hours, eliminating manual administrative work for 30+ service providers."
+      ]
+    },
+    {
+      "title": "AI Powered Interviewer (PrepWise)",
+      "org": "Next.js, Google Gemini, Vapi, Firebase, Tailwind CSS",
+      "location": "",
+      "dates": "",
+      "bullets": [
+        "Built an interview-preparation platform that simulates real interviews with voice interaction and generates automated feedback using Google Gemini and Vapi."
+      ]
+    }
+  ],
+  "education": [
+    {
+      "title": "Bachelor of Science in Computer Science",
+      "org": "University of Central Punjab",
+      "location": "Lahore, Pakistan",
+      "dates": "Oct 2018 - Feb 2023",
+      "bullets": []
+    }
+  ]
+}

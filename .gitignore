@@ -1,0 +1,12 @@
+node_modules
+.next
+__pycache__
+.pytest_cache
+.venv
+.env
+.env.*
+!.env.example
+backend/app/resume_seed.json
+*.tsbuildinfo
+next-env.d.ts
+package-lock.json

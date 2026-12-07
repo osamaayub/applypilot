@@ -1,0 +1,141 @@
+"""Data shapes shared by the API, the agent and the store."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+# ---------- resume ----------
+class Entry(BaseModel):
+    title: str
+    org: str = ""
+    location: str = ""
+    dates: str = ""
+    bullets: list[str] = []
+
+
+class SkillGroup(BaseModel):
+    group: str
+    items: list[str]
+
+
+class Resume(BaseModel):
+    name: str
+    headline: str = ""
+    contact: list[str] = []
+    summary: str = ""
+    skills: list[SkillGroup] = []
+    experience: list[Entry] = []
+    projects: list[Entry] = []
+    education: list[Entry] = []
+
+    def bullets(self) -> list[tuple[str, str]]:
+        """Every bullet with a stable id: e0.1 = experience 0, bullet 1; p2.0 = project 2, bullet 0."""
+        out = []
+        for prefix, entries in (("e", self.experience), ("p", self.projects)):
+            for i, e in enumerate(entries):
+                for j, b in enumerate(e.bullets):
+                    out.append((f"{prefix}{i}.{j}", b))
+        return out
+
+    def as_text(self) -> str:
+        lines = [self.name, self.headline, self.summary, ""]
+        lines += [f"{g.group}: {', '.join(g.items)}" for g in self.skills]
+        for label, entries in (("EXPERIENCE", self.experience), ("PROJECTS", self.projects), ("EDUCATION", self.education)):
+            lines.append(f"\n{label}")
+            for e in entries:
+                lines.append(" | ".join(x for x in (e.title, e.org, e.location, e.dates) if x))
+                lines += [f"- {b}" for b in e.bullets]
+        return "\n".join(lines)
+
+
+# ---------- preferences ----------
+class Preferences(BaseModel):
+    titles: list[str] = ["full stack", "full-stack", "fullstack", "frontend", "front end", "front-end", "react", "next.js",
+                         "node", "javascript", "typescript", "software engineer", "web developer", "mern", "ai engineer"]
+    locations: list[str] = ["islamabad", "rawalpindi"]  # on-site/hybrid places that are fine
+    remote: bool = True
+    exclude: list[str] = ["senior staff", "principal", "director", "head of", "10+ years", "8+ years", "us citizens", "security clearance"]
+    companies_greenhouse: list[str] = []  # board tokens, e.g. "vercel"
+    companies_lever: list[str] = []
+    companies_ashby: list[str] = []
+    min_score_to_prepare: int = Field(default=55, ge=0, le=100)
+    autopilot: bool = False  # send email applications automatically
+    min_score_to_apply: int = Field(default=65, ge=0, le=100)
+    daily_apply_cap: int = Field(default=5, ge=0, le=20)
+
+
+class Profile(BaseModel):
+    resume: Resume
+    preferences: Preferences = Preferences()
+
+
+# ---------- jobs ----------
+Status = Literal["new", "skipped", "prepared", "applied", "failed"]
+
+
+class Job(BaseModel):
+    id: str
+    source: str
+    title: str
+    company: str
+    location: str = ""
+    remote: bool = False
+    url: str
+    apply_url: str = ""
+    apply_email: str = ""
+    description: str = ""
+    posted_at: datetime | None = None
+    quick_score: int = 0
+    status: Status = "new"
+    created_at: datetime | None = None
+
+
+class Requirement(BaseModel):
+    skill: str
+    importance: Literal["must", "nice"]
+    verdict: Literal["yes", "partial", "no"]
+    quote: str | None = None
+    verified: bool = False
+
+
+class Paragraph(BaseModel):
+    text: str
+
+
+class TailoredBullet(BaseModel):
+    id: str
+    text: str
+    kept_original: bool = False  # True when the rewrite failed the honesty check
+
+
+class Tailored(BaseModel):
+    headline: str
+    summary: str
+    skills: list[SkillGroup]
+    bullets: list[TailoredBullet]  # in the new order inside each entry
+    notes: list[str] = []  # what the checks changed back, shown to the user
+
+
+class Application(BaseModel):
+    job_id: str
+    score: int
+    capped: bool = False
+    requirements: list[Requirement]
+    cover_letter: str
+    tailored: Tailored
+    status: Literal["prepared", "applied", "failed"] = "prepared"
+    channel: Literal["", "email", "manual"] = ""
+    error: str = ""
+    applied_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+class ImportRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    company: str = Field(min_length=1, max_length=200)
+    url: str = Field(default="", max_length=1000)
+    location: str = Field(default="", max_length=200)
+    apply_email: str = Field(default="", max_length=200)
+    description: str = Field(min_length=50, max_length=20_000)
