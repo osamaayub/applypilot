@@ -1,5 +1,5 @@
-import { apiRaw } from "@/lib/api";
-import { hasSession } from "@/lib/session";
+import { apiRaw } from "@/lib/server/api";
+import { hasSession } from "@/lib/server/session";
 
 /** Streams the (tailored) resume PDF from the API. "base" = the untailored resume. */
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {

@@ -8,13 +8,13 @@ os.environ.pop("DATABASE_URL", None)
 import pytest  # noqa: E402
 from langchain_core.runnables import RunnableLambda  # noqa: E402
 
-from app.agent import Agent  # noqa: E402
-from app.config import Settings  # noqa: E402
-from app.llm import BulletOut, LetterOut, MatchOut, SkillOrder, TailorOut  # noqa: E402
-from app.models import Job, Profile, Requirement, Resume  # noqa: E402
-from app.store import MemoryStore  # noqa: E402
+from app.services.agent import Agent  # noqa: E402
+from app.core.config import Settings  # noqa: E402
+from app.infra.llm import BulletOut, LetterOut, MatchOut, SkillOrder, TailorOut  # noqa: E402
+from app.domain.models import Job, Profile, Requirement, Resume  # noqa: E402
+from app.infra.store import MemoryStore  # noqa: E402
 
-SEED = json.loads((Path(__file__).parents[1] / "app" / "resume_sample.json").read_text())
+SEED = json.loads((Path(__file__).parents[1] / "app" / "data" / "resume_sample.json").read_text())
 
 
 @pytest.fixture

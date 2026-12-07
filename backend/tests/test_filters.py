@@ -1,5 +1,5 @@
-from app.filters import location_ok, quick_score, role_ok, select
-from app.models import Preferences
+from app.domain.filters import location_ok, quick_score, role_ok, select
+from app.domain.models import Preferences
 from tests.conftest import job
 
 P = Preferences()

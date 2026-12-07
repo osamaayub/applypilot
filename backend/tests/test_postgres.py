@@ -6,8 +6,8 @@ import threading
 
 import pytest
 
-from app.agent import Agent, AgentError
-from app.models import Profile
+from app.services.agent import Agent, AgentError
+from app.domain.models import Profile
 from tests.conftest import Sent, fake_chains, job
 
 URL = os.environ.get("TEST_DATABASE_URL")
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 @pytest.fixture
 def pg_agent(resume, settings):
-    from app.store import PgStore
+    from app.infra.store import PgStore
 
     store = PgStore(URL)
     store._q("TRUNCATE applications, jobs, events, profile")

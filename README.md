@@ -40,6 +40,43 @@ flowchart LR
 
 Each cron step is its own request, so every step fits inside Vercel's 60-second function limit.
 
+## Project structure
+
+```
+backend/app/
+  main.py              create_app(): wires the routers
+  api/
+    deps.py            the agent (built once) and the two auth checks: frontend OIDC token, cron secret
+    routes/            health, profile, jobs, cron (one module each)
+  services/            the agent's steps, each testable on its own
+    agent.py           facade used by the routes
+    finder.py          find: sources -> filters -> store
+    preparer.py        prepare: 3 AI calls -> honesty checks -> store, resume PDF
+    applier.py         apply: email exactly once, daily cap, autopilot
+    profiles.py        your resume and preferences
+    context.py         shared dependencies (store, AI chains, settings, fetch, send)
+  domain/              pure rules, no I/O
+    models.py          Pydantic models
+    honesty.py         quote checks, bullet and cover-letter checks, the score
+    filters.py         Islamabad / remote-from-Pakistan filter, role filter, quick stack score
+  infra/               the outside world
+    store.py           Postgres (and an in-memory store for tests)
+    llm.py             LangChain prompts and structured-output chains (Groq, Gemini, Ollama)
+    sources/           one module per job board + shared helpers
+    mailer.py, pdf.py  Gmail SMTP, the one-page resume PDF
+  core/                settings (nothing required at boot) and security helpers
+  data/                anonymized sample resume (your real one lives in the database)
+
+frontend/src/
+  app/                 routes only: (auth)/login, (dashboard)/..., resume/[id] PDF route
+  features/            auth, jobs, settings: each with its server actions and components
+  components/ui/       shared UI (action button, score ring, pills)
+  lib/server/          server-only: API client (OIDC), session, action helper
+  lib/                 shared types and formatting
+```
+
+Dependencies point inward: `api -> services -> domain`, and `services -> infra`. The domain layer has no I/O, which is why the honesty rules can be tested exhaustively without a network or an API key.
+
 **Where it applies automatically, and where it doesn't.** Greenhouse, Lever and Ashby accept application submissions only with the
 *employer's* private API key, and their forms use CAPTCHAs, which this agent will not get around. LinkedIn, Indeed and Upwork
 forbid automated applying. So the agent auto-applies only by **email**, to postings that ask for applications by email, from your own
@@ -87,6 +124,7 @@ cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt pytest
 cp .env.example .env   # add GROQ_API_KEY; leave DATABASE_URL empty for in-memory
+# (the app also starts without a key: /api/health says what's missing)
 uvicorn app.main:app --reload
 
 # frontend
@@ -96,12 +134,12 @@ cp .env.example .env.local   # API_URL, APP_PASSWORD, SESSION_SECRET
 npm run dev
 ```
 
-Put your own resume in **Resume and settings** (JSON), or as `backend/app/resume_seed.json` for local runs (gitignored).
+Put your own resume in **Resume and settings** (JSON), or as `backend/app/data/resume_seed.json` for local runs (gitignored).
 
 ## Tests
 
 ```bash
-cd backend && pytest -q                       # 29 tests, no network, no API key
+cd backend && pytest -q                       # 31 tests, no network, no API key
 TEST_DATABASE_URL=postgresql://... pytest -q  # + 3 on real Postgres (empties its tables: never production)
 ```
 

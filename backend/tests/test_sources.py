@@ -2,8 +2,8 @@ import json
 
 import httpx
 
-from app import sources
-from app.models import Preferences
+from app.infra import sources
+from app.domain.models import Preferences
 
 FEEDS = {
     "remoteok.com": json.dumps([{"legal": "x"}, {"id": 1, "position": "React Dev", "company": "R1", "location": "Worldwide", "tags": ["react"],
@@ -49,7 +49,8 @@ def test_every_source_parses():
 
 
 def test_a_broken_source_does_not_stop_the_rest(monkeypatch):
-    monkeypatch.setattr(sources, "WWR_FEEDS", ["https://boom.example/feed.rss"])
+    from app.infra.sources import weworkremotely
+    monkeypatch.setattr(weworkremotely, "FEEDS", ["https://boom.example/feed.rss"])
     jobs, report = sources.fetch_all(Preferences(), client())
     assert report["We Work Remotely"].startswith("error")
     assert report["RemoteOK"] == "1 jobs"

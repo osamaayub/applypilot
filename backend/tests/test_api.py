@@ -7,7 +7,7 @@ from tests.conftest import job
 
 class Deny:
     def __call__(self, token):
-        from app.security import Unauthorized
+        from app.core.security import Unauthorized
 
         if token != "good":
             raise Unauthorized("no")
@@ -63,3 +63,25 @@ def test_profile_roundtrip(client):
     assert client.put("/api/profile", headers=H, json=p).json()["preferences"]["autopilot"] is True
     p["preferences"]["daily_apply_cap"] = 999
     assert client.put("/api/profile", headers=H, json=p).status_code == 422
+
+
+def test_health_works_without_ai_key_and_ai_routes_explain(client, agent):
+    agent.chains = None
+    h = client.get("/api/health").json()
+    assert h["status"] == "ok" and "ai" in h and "email" in h  # flags only, never values
+    agent.store.upsert_jobs([job()])
+    r = client.post("/api/jobs/j1/prepare", headers=H)
+    assert r.status_code == 503 and "GROQ_API_KEY" in r.json()["detail"]
+
+
+def test_every_route_is_protected(client):
+    """Guard against a new route being added without auth: everything but health and cron needs the token."""
+    from app.main import app as fastapi_app
+
+    for route in fastapi_app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/api/") or path in ("/api/health",) or path.startswith("/api/cron/"):
+            continue
+        for method in getattr(route, "methods", []) - {"HEAD", "OPTIONS"}:
+            url = path.replace("{job_id}", "j1")
+            assert client.request(method, url).status_code == 401, f"{method} {path} is not protected"

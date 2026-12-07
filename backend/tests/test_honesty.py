@@ -1,5 +1,5 @@
-from app import honesty
-from app.models import Requirement
+from app.domain import honesty
+from app.domain.models import Requirement
 
 
 def test_quote_must_be_in_resume(resume):

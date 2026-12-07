@@ -1,0 +1,189 @@
+"""Persistence. PgStore for production (Neon Postgres), MemoryStore for tests and local dev.
+Applications are written with an atomic status change, so the daily cron and a click in the dashboard
+can never send the same application twice."""
+
+import json
+import threading
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
+
+from app.domain.models import Application, Job, Profile
+
+DDL = """
+CREATE TABLE IF NOT EXISTS profile (id int PRIMARY KEY DEFAULT 1 CHECK (id = 1), data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS jobs (
+  id text PRIMARY KEY, source text NOT NULL, title text NOT NULL, company text NOT NULL, location text NOT NULL DEFAULT '',
+  remote boolean NOT NULL DEFAULT false, url text NOT NULL, apply_url text NOT NULL DEFAULT '', apply_email text NOT NULL DEFAULT '',
+  description text NOT NULL DEFAULT '', posted_at timestamptz, quick_score int NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'new', created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS jobs_status_score ON jobs (status, quick_score DESC);
+CREATE TABLE IF NOT EXISTS applications (
+  job_id text PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, data jsonb NOT NULL, status text NOT NULL,
+  applied_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS events (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), kind text NOT NULL, message text NOT NULL);
+"""
+
+
+class Store(Protocol):
+    def get_profile(self) -> Profile | None: ...
+    def save_profile(self, p: Profile) -> None: ...
+    def upsert_jobs(self, jobs: list[Job]) -> int: ...
+    def list_jobs(self, status: str | None = None, limit: int = 200) -> list[Job]: ...
+    def get_job(self, job_id: str) -> Job | None: ...
+    def set_job_status(self, job_id: str, status: str) -> None: ...
+    def save_application(self, a: Application) -> None: ...
+    def get_application(self, job_id: str) -> Application | None: ...
+    def claim_for_sending(self, job_id: str) -> bool: ...
+    def applied_today(self) -> int: ...
+    def log(self, kind: str, message: str) -> None: ...
+    def events(self, limit: int = 30) -> list[dict]: ...
+
+
+def _day_start() -> datetime:
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.profile: Profile | None = None
+        self.jobs: dict[str, Job] = {}
+        self.apps: dict[str, Application] = {}
+        self.sending: set[str] = set()
+        self._events: list[dict] = []
+        self._lock = threading.Lock()
+
+    def get_profile(self):
+        return self.profile
+
+    def save_profile(self, p):
+        self.profile = p
+
+    def upsert_jobs(self, jobs):
+        new = 0
+        for j in jobs:
+            if j.id not in self.jobs:
+                self.jobs[j.id] = j.model_copy(update={"created_at": datetime.now(timezone.utc)})
+                new += 1
+        return new
+
+    def list_jobs(self, status=None, limit=200):
+        js = [j for j in self.jobs.values() if status is None or j.status == status]
+        return sorted(js, key=lambda j: j.quick_score, reverse=True)[:limit]
+
+    def get_job(self, job_id):
+        return self.jobs.get(job_id)
+
+    def set_job_status(self, job_id, status):
+        if job_id in self.jobs:
+            self.jobs[job_id] = self.jobs[job_id].model_copy(update={"status": status})
+
+    def save_application(self, a):
+        self.apps[a.job_id] = a
+        self.set_job_status(a.job_id, a.status)
+
+    def get_application(self, job_id):
+        return self.apps.get(job_id)
+
+    def claim_for_sending(self, job_id):
+        with self._lock:
+            a = self.apps.get(job_id)
+            if not a or a.status != "prepared" or job_id in self.sending:
+                return False
+            self.sending.add(job_id)
+            return True
+
+    def applied_today(self):
+        start = _day_start()
+        return sum(1 for a in self.apps.values() if a.applied_at and a.applied_at >= start and a.channel == "email")
+
+    def log(self, kind, message):
+        self._events.append({"at": datetime.now(timezone.utc).isoformat(), "kind": kind, "message": message})
+
+    def events(self, limit=30):
+        return list(reversed(self._events))[:limit]
+
+
+class PgStore:
+    def __init__(self, url: str) -> None:
+        from psycopg_pool import ConnectionPool
+
+        self.pool = ConnectionPool(url, min_size=0, max_size=4, open=True, kwargs={"autocommit": True})
+        with self.pool.connection() as c:
+            c.execute(DDL)
+
+    def _q(self, sql: str, args=(), fetch: str | None = None):
+        with self.pool.connection() as c:
+            cur = c.execute(sql, args)
+            if fetch == "one":
+                return cur.fetchone()
+            if fetch == "all":
+                return cur.fetchall()
+            return cur.rowcount
+
+    def get_profile(self):
+        row = self._q("SELECT data FROM profile WHERE id = 1", fetch="one")
+        return Profile.model_validate(row[0]) if row else None
+
+    def save_profile(self, p):
+        self._q("INSERT INTO profile (id, data) VALUES (1, %s) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
+                (json.dumps(p.model_dump(mode="json")),))
+
+    def upsert_jobs(self, jobs):
+        new = 0
+        with self.pool.connection() as c:
+            for j in jobs:
+                cur = c.execute(
+                    """INSERT INTO jobs (id, source, title, company, location, remote, url, apply_url, apply_email, description, posted_at, quick_score)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
+                    (j.id, j.source, j.title[:300], j.company[:300], j.location[:300], j.remote, j.url, j.apply_url, j.apply_email,
+                     j.description[:20000], j.posted_at, j.quick_score))
+                new += cur.rowcount
+        return new
+
+    _COLS = "id, source, title, company, location, remote, url, apply_url, apply_email, description, posted_at, quick_score, status, created_at"
+
+    def _job(self, r) -> Job:
+        keys = [k.strip() for k in self._COLS.split(",")]
+        return Job(**dict(zip(keys, r)))
+
+    def list_jobs(self, status=None, limit=200):
+        if status:
+            rows = self._q(f"SELECT {self._COLS} FROM jobs WHERE status = %s ORDER BY quick_score DESC, created_at DESC LIMIT %s", (status, limit), "all")
+        else:
+            rows = self._q(f"SELECT {self._COLS} FROM jobs ORDER BY quick_score DESC, created_at DESC LIMIT %s", (limit,), "all")
+        return [self._job(r) for r in rows]
+
+    def get_job(self, job_id):
+        r = self._q(f"SELECT {self._COLS} FROM jobs WHERE id = %s", (job_id,), "one")
+        return self._job(r) if r else None
+
+    def set_job_status(self, job_id, status):
+        self._q("UPDATE jobs SET status = %s WHERE id = %s", (status, job_id))
+
+    def save_application(self, a):
+        with self.pool.connection() as c, c.transaction():
+            c.execute("""INSERT INTO applications (job_id, data, status, applied_at) VALUES (%s, %s, %s, %s)
+                         ON CONFLICT (job_id) DO UPDATE SET data = EXCLUDED.data, status = EXCLUDED.status, applied_at = EXCLUDED.applied_at""",
+                      (a.job_id, json.dumps(a.model_dump(mode="json")), a.status, a.applied_at))
+            c.execute("UPDATE jobs SET status = %s WHERE id = %s", (a.status, a.job_id))
+
+    def get_application(self, job_id):
+        r = self._q("SELECT data FROM applications WHERE job_id = %s", (job_id,), "one")
+        return Application.model_validate(r[0]) if r else None
+
+    def claim_for_sending(self, job_id):
+        # Only one caller can move prepared -> sending; everyone else gets 0 rows.
+        return self._q("UPDATE applications SET status = 'sending' WHERE job_id = %s AND status = 'prepared'", (job_id,)) == 1
+
+    def applied_today(self):
+        r = self._q("SELECT count(*) FROM applications WHERE status = 'applied' AND applied_at >= %s AND data->>'channel' = 'email'", (_day_start(),), "one")
+        return int(r[0])
+
+    def log(self, kind, message):
+        self._q("INSERT INTO events (kind, message) VALUES (%s, %s)", (kind, message[:1000]))
+        self._q("DELETE FROM events WHERE at < %s", (datetime.now(timezone.utc) - timedelta(days=30),))
+
+    def events(self, limit=30):
+        rows = self._q("SELECT at, kind, message FROM events ORDER BY id DESC LIMIT %s", (limit,), "all")
+        return [{"at": r[0].isoformat(), "kind": r[1], "message": r[2]} for r in rows]

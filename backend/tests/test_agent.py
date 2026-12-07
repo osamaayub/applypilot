@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from app.agent import AgentError
+from app.services.agent import AgentError
 from tests.conftest import fake_chains, job
 
 
@@ -31,7 +31,7 @@ def test_headline_with_new_tech_is_reverted(agent, resume):
 
 
 def test_missing_bullets_are_kept(agent, resume):
-    from app.llm import BulletOut
+    from app.infra.llm import BulletOut
 
     agent.chains = fake_chains(resume, bullets_override=[BulletOut(id="e1.2", text="Cut bundle size by 25% with code splitting, raising Lighthouse scores by 18 points.")])
     agent.store.upsert_jobs([job()])

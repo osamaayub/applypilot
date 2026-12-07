@@ -6,7 +6,7 @@ __pycache__
 .env
 .env.*
 !.env.example
-backend/app/resume_seed.json
+backend/app/data/resume_seed.json
 *.tsbuildinfo
 next-env.d.ts
 package-lock.json
