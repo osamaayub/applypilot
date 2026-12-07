@@ -77,5 +77,7 @@ def agent(resume, settings):
     store.save_profile(Profile(resume=resume))
     sent = Sent()
     a = Agent(store=store, chains=fake_chains(resume), settings=settings, fetch=lambda prefs: ([], {}), send=sent)
+    a.lookup_email = lambda domain: ""  # tests never touch the network
+    a.read_site = lambda url: ""
     a.sent = sent
     return a

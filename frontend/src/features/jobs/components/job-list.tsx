@@ -27,7 +27,7 @@ export function JobList({ jobs, tab }: { jobs: Job[]; tab: Status }) {
               <span className="block truncate text-sm text-slate-400">{j.company} · {j.location || (j.remote ? "Remote" : "")} · {j.source}</span>
             </span>
             <span className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
-              {j.has_email && <Pill tone="green">Email apply</Pill>}
+              {j.has_email && <Pill tone="green">{j.email_source === "careers page" ? "Email (from their site)" : "Email apply"}</Pill>}
               <span className="text-xs text-slate-500">{ago(j.posted_at ?? j.created_at)}</span>
             </span>
           </Link>

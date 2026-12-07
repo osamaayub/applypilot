@@ -7,6 +7,7 @@ export const TABS: { id: Status; label: string }[] = [
   { id: "applied", label: "Applied" },
   { id: "failed", label: "Failed" },
   { id: "skipped", label: "Skipped" },
+  { id: "filtered", label: "Filtered out" },
 ];
 
 export function StatusTabs({ active, counts }: { active: Status; counts: Partial<Record<Status, number>> }) {

@@ -28,13 +28,14 @@ Every change is listed in the dashboard ("Kept your original wording for one bul
 ```mermaid
 flowchart LR
   subgraph daily["Vercel Cron, every morning"]
-    R[refresh] --> P[prepare] --> A[apply]
+    R[refresh] --> P[prepare] --> A[apply] --> O[outreach]
   end
-  S[(RemoteOK, Remotive, Arbeitnow,<br/>We Work Remotely, Greenhouse,<br/>Lever, Ashby boards)] --> R
+  S[(RemoteOK, Remotive, Arbeitnow,<br/>We Work Remotely, Himalayas, Jobicy,<br/>Greenhouse, Lever, Ashby boards)] --> R
   I[Pasted LinkedIn / Indeed / Upwork job] --> DB
   R -->|location + role filter,<br/>quick stack score| DB[(Neon Postgres)]
   P --> M[LangChain + Groq:<br/>match, cover letter, tailor] --> H{Honesty checks<br/>in Python} --> DB
-  A -->|posting asks for email,<br/>score high enough,<br/>under daily cap| G[Your Gmail, SMTP]
+  A -->|posting or company site gives an email,<br/>score high enough,<br/>under daily cap| G[Your Gmail, SMTP]
+  O -->|open applications to your company list,<br/>daily digest of form-only jobs| G
   DB --> UI[Next.js dashboard]
 ```
 
@@ -84,7 +85,11 @@ Gmail. For everything else it prepares the cover letter and tailored PDF, and gi
 
 ## Features
 
-- **Job sources**: RemoteOK, Remotive, Arbeitnow, We Work Remotely, plus any Greenhouse, Lever or Ashby company boards you list. One broken source never stops the others.
+- **Job sources**: RemoteOK, Remotive, Arbeitnow, We Work Remotely, Himalayas, Jobicy, plus any Greenhouse, Lever or Ashby company boards you list. One broken source never stops the others.
+- **Every job is saved** in Postgres. Fits go to "New"; the rest are kept under "Filtered out" for 30 days, then pruned so the free database doesn't fill up.
+- **More email applications**: finds hiring emails in postings (including "name [at] company [dot] com"), and for good matches without one, looks up careers@/jobs@/hr@ on the employer's own website.
+- **Open applications**: list companies you want to work for (name, hiring email, website). With Autopilot on, the agent writes a letter from your resume and their website and emails each company once, ever, within the daily cap.
+- **Queue**: jobs that need a website form (LinkedIn, company portals) with the letter, PDF and apply link ready, about 30 seconds each, plus a morning digest email listing them. LinkedIn, Indeed and Upwork forbid automated applying, so the agent never submits there.
 - **Location filter** for Pakistan: Islamabad and Rawalpindi on-site, remote roles open worldwide, APAC, Asia or Pakistan; rejects "US only", "EU only" and similar, even when it's only said in the description.
 - **Import** any job by pasting its link and text (LinkedIn, Indeed, Upwork).
 - **Match** with verified quotes and a deterministic score.
@@ -153,7 +158,7 @@ Two Vercel projects from this repo: **backend** (root `backend`, Python) and **f
 
 Backend env: `GROQ_API_KEY`, `DATABASE_URL`, `CRON_SECRET`, `OIDC_ISSUER=https://oidc.vercel.com/<team>`,
 `OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `SMTP_USER`, `SMTP_PASSWORD`.
-The crons in `backend/vercel.json` run at 07:00, 07:15 and 07:30 Pakistan time.
+The crons in `backend/vercel.json` run at 07:00, 07:15, 07:30 and 07:45 Pakistan time (refresh, prepare, apply, outreach). On Vercel's free plan each may start any time within its hour.
 
 Frontend env: `API_URL=https://<backend>.vercel.app`. Open the site once and create your account; sign-up then closes.
 

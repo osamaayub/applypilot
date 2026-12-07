@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   description text NOT NULL DEFAULT '', posted_at timestamptz, quick_score int NOT NULL DEFAULT 0,
   status text NOT NULL DEFAULT 'new', created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS jobs_status_score ON jobs (status, quick_score DESC);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS email_source text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS applications (
   job_id text PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, data jsonb NOT NULL, status text NOT NULL,
   applied_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -44,6 +45,9 @@ class Store(Protocol):
     def applied_today(self) -> int: ...
     def log(self, kind: str, message: str) -> None: ...
     def events(self, limit: int = 30) -> list[dict]: ...
+    def logged_today(self, kind: str) -> bool: ...
+    def prune_filtered(self, days: int = 30) -> int: ...
+    def set_apply_email(self, job_id: str, email: str, source: str) -> None: ...
     # auth (one owner account, hashed session tokens)
     def has_user(self) -> bool: ...
     def create_owner(self, email: str, password_hash: str) -> int | None: ...
@@ -80,7 +84,8 @@ class MemoryStore:
         new = 0
         for j in jobs:
             if j.id not in self.jobs:
-                self.jobs[j.id] = j.model_copy(update={"created_at": datetime.now(timezone.utc)})
+                self.jobs[j.id] = j.model_copy(update={"created_at": datetime.now(timezone.utc),
+                                                       "email_source": j.email_source or ("posting" if j.apply_email else "")})
                 new += 1
         return new
 
@@ -119,6 +124,21 @@ class MemoryStore:
 
     def events(self, limit=30):
         return list(reversed(self._events))[:limit]
+
+    def prune_filtered(self, days=30):
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        old = [k for k, j in self.jobs.items() if j.status == "filtered" and j.created_at and j.created_at < cutoff]
+        for k in old:
+            del self.jobs[k]
+        return len(old)
+
+    def logged_today(self, kind):
+        start = _day_start().isoformat()
+        return any(e["kind"] == kind and e["at"] >= start for e in self._events)
+
+    def set_apply_email(self, job_id, email, source):
+        if job_id in self.jobs:
+            self.jobs[job_id] = self.jobs[job_id].model_copy(update={"apply_email": email, "email_source": source})
 
     def has_user(self):
         return bool(self.users)
@@ -183,14 +203,14 @@ class PgStore:
         with self.pool.connection() as c:
             for j in jobs:
                 cur = c.execute(
-                    """INSERT INTO jobs (id, source, title, company, location, remote, url, apply_url, apply_email, description, posted_at, quick_score)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
+                    """INSERT INTO jobs (id, source, title, company, location, remote, url, apply_url, apply_email, email_source, description, posted_at, quick_score, status)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
                     (j.id, j.source, j.title[:300], j.company[:300], j.location[:300], j.remote, j.url, j.apply_url, j.apply_email,
-                     j.description[:20000], j.posted_at, j.quick_score))
+                     j.email_source or ("posting" if j.apply_email else ""), j.description[:20000], j.posted_at, j.quick_score, j.status))
                 new += cur.rowcount
         return new
 
-    _COLS = "id, source, title, company, location, remote, url, apply_url, apply_email, description, posted_at, quick_score, status, created_at"
+    _COLS = "id, source, title, company, location, remote, url, apply_url, apply_email, email_source, description, posted_at, quick_score, status, created_at"
 
     def _job(self, r) -> Job:
         keys = [k.strip() for k in self._COLS.split(",")]
@@ -236,6 +256,16 @@ class PgStore:
     def events(self, limit=30):
         rows = self._q("SELECT at, kind, message FROM events ORDER BY id DESC LIMIT %s", (limit,), "all")
         return [{"at": r[0].isoformat(), "kind": r[1], "message": r[2]} for r in rows]
+
+    def prune_filtered(self, days=30):
+        # jobs that never fit are kept for a month so the free Neon database doesn't fill up
+        return self._q("DELETE FROM jobs WHERE status = 'filtered' AND created_at < %s", (datetime.now(timezone.utc) - timedelta(days=days),))
+
+    def logged_today(self, kind):
+        return self._q("SELECT 1 FROM events WHERE kind = %s AND at >= %s LIMIT 1", (kind, _day_start()), "one") is not None
+
+    def set_apply_email(self, job_id, email, source):
+        self._q("UPDATE jobs SET apply_email = %s, email_source = %s WHERE id = %s", (email, source, job_id))
 
     def has_user(self):
         return self._q("SELECT 1 FROM users LIMIT 1", fetch="one") is not None

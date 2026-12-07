@@ -119,11 +119,14 @@ def test_daily_prepare_skips_low_quick_scores(agent):
     assert out["prepared"] == 1 and agent.store.get_job("lo").status == "new"
 
 
-def test_refresh_stores_only_fitting_jobs(agent):
+def test_refresh_stores_every_job_and_marks_the_misfits(agent):
     agent.fetch = lambda prefs: ([job(id="ok"), job(id="us", location="USA only", company="B"), job(id="role", title="Sales Manager", company="C")], {"Test": "3 jobs"})
     out = agent.refresh()
-    assert out == {"found": 3, "kept": 1, "new": 1, "sources": {"Test": "3 jobs"}}
-    assert agent.refresh()["new"] == 0
+    assert out["found"] == 3 and out["kept"] == 1 and out["new"] == 1 and out["filtered_saved"] == 2
+    assert [j.id for j in agent.store.list_jobs(status="new")] == ["ok"]
+    assert {j.id for j in agent.store.list_jobs(status="filtered")} == {"us", "role"}
+    again = agent.refresh()
+    assert again["new"] == 0 and again["filtered_saved"] == 0
 
 
 def test_import_and_pdf(agent):

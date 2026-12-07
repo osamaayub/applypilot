@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # Vercel Cron sends "Authorization: Bearer $CRON_SECRET" to the /api/cron/* routes.
     cron_secret: str | None = None
 
+    app_url: str = "https://applypilot-osamaayub.vercel.app"  # the dashboard, linked from the daily digest email
+
     time_budget_s: float = 45.0  # stop starting new AI work after this many seconds (Vercel limit is 60)
 
     @property

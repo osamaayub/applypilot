@@ -27,6 +27,18 @@ def build_message(s: Settings, to: str, subject: str, body: str, pdf: bytes, fil
     return msg
 
 
+def build_text_message(s: Settings, to: str, subject: str, body: str) -> EmailMessage:
+    """A plain email without attachments (the daily digest to yourself)."""
+    if not EMAIL.match(to or ""):
+        raise ValueError(f"not a valid email address: {to!r}")
+    msg = EmailMessage()
+    msg["From"] = f"ApplyPilot <{s.smtp_user}>"
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    return msg
+
+
 def send(s: Settings, msg: EmailMessage) -> None:
     if not s.email_ready:
         raise EmailNotConfigured("SMTP_USER and SMTP_PASSWORD are not set, so the agent cannot send email")

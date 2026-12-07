@@ -16,6 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
           <nav className="flex items-center gap-5 text-sm text-slate-300">
             <Link href="/" className="hover:text-white">Jobs</Link>
+            <Link href="/queue" className="hover:text-white">Queue</Link>
             <Link href="/import" className="hover:text-white">Add a job</Link>
             <Link href="/settings" className="hover:text-white">Resume and settings</Link>
             <form action={logout} className="flex items-center gap-3">

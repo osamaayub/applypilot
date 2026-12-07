@@ -1,4 +1,5 @@
-"""Step 1: find jobs. Read every source, keep the ones that fit, store the new ones."""
+"""Step 1: find jobs. Read every source and store every job. The ones that fit Islamabad/remote and your
+roles are "new" (the agent works on them); the rest are saved as "filtered" and kept for 30 days."""
 
 from app.domain.filters import quick_score, select
 from app.domain.models import Job
@@ -15,9 +16,19 @@ class Finder:
         p = self.profiles.get()
         found, report = self.ctx.fetch(p.preferences)
         kept = select(found, p.preferences, p.resume)
+        seen = {j.id for j in kept} | {f"{j.company}|{j.title}".lower() for j in kept}  # copies of a fit job on other boards
+        rest = []
+        for j in found:
+            key = f"{j.company}|{j.title}".lower()
+            if j.id not in seen and key not in seen:
+                seen |= {j.id, key}
+                rest.append(j.model_copy(update={"status": "filtered", "quick_score": quick_score(j, p.resume)}))
         new = self.ctx.store.upsert_jobs(kept)
-        self.ctx.store.log("refresh", f"Read {len(found)} jobs, {len(kept)} fit Islamabad/remote and your roles, {new} new.")
-        return {"found": len(found), "kept": len(kept), "new": new, "sources": report}
+        saved = self.ctx.store.upsert_jobs(rest)
+        pruned = self.ctx.store.prune_filtered()
+        self.ctx.store.log("refresh", f"Read {len(found)} jobs: {len(kept)} fit Islamabad/remote and your roles ({new} new); "
+                                      f"{saved} more saved as filtered out.")
+        return {"found": len(found), "kept": len(kept), "new": new, "filtered_saved": saved, "pruned": pruned, "sources": report}
 
     def import_job(self, title: str, company: str, url: str, location: str, apply_email: str, description: str) -> Job:
         resume = self.profiles.get().resume

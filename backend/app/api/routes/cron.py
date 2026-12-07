@@ -21,3 +21,8 @@ async def cron_prepare(a: AgentDep):
 @router.get("/apply")
 async def cron_apply(a: AgentDep):
     return await run_in_threadpool(a.daily_apply)
+
+
+@router.get("/outreach")
+async def cron_outreach(a: AgentDep):
+    return await run_in_threadpool(a.daily_outreach)

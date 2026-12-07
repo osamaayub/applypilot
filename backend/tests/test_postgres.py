@@ -77,3 +77,14 @@ def test_only_one_owner_and_sessions(pg_agent):
     assert store._q("SELECT count(*) FROM sessions WHERE token_hash = %s", (token_hash(s.token),), "one")[0] == 1
     auth.logout(s.token)
     assert auth.me(s.token) is None
+
+
+def test_filtered_jobs_are_saved_and_pruned(pg_agent):
+    from tests.conftest import job
+
+    store = pg_agent.store
+    store._q("DELETE FROM jobs")
+    store.upsert_jobs([job(id="f1", status="filtered")])
+    assert store.get_job("f1").status == "filtered"
+    store._q("UPDATE jobs SET created_at = now() - interval '40 days' WHERE id = 'f1'")
+    assert store.prune_filtered() == 1 and store.get_job("f1") is None

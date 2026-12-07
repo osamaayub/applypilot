@@ -51,6 +51,13 @@ class Resume(BaseModel):
 
 
 # ---------- preferences ----------
+class TargetCompany(BaseModel):
+    """A company you want to send an open application to (it doesn't need to have a posted opening)."""
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(pattern=r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", max_length=200)
+    website: str = Field(default="", max_length=300)
+
+
 class Preferences(BaseModel):
     titles: list[str] = ["full stack", "full-stack", "fullstack", "frontend", "front end", "front-end", "react", "next.js",
                          "node", "javascript", "typescript", "software engineer", "web developer", "mern", "ai engineer"]
@@ -64,6 +71,10 @@ class Preferences(BaseModel):
     autopilot: bool = False  # send email applications automatically
     min_score_to_apply: int = Field(default=65, ge=0, le=100)
     daily_apply_cap: int = Field(default=5, ge=0, le=20)
+    find_hiring_emails: bool = True  # look up careers@/jobs@ on the employer's own site for good matches without an email
+    target_companies: list[TargetCompany] = Field(default_factory=list, max_length=300)
+    open_applications_per_day: int = Field(default=2, ge=0, le=10)  # counts toward daily_apply_cap
+    open_application_role: str = Field(default="Full-Stack Developer", min_length=2, max_length=80)
 
 
 class Profile(BaseModel):
@@ -72,7 +83,7 @@ class Profile(BaseModel):
 
 
 # ---------- jobs ----------
-Status = Literal["new", "skipped", "prepared", "applied", "failed"]
+Status = Literal["new", "skipped", "prepared", "applied", "failed", "filtered"]  # filtered: saved, but not a fit
 
 
 class Job(BaseModel):
@@ -85,6 +96,7 @@ class Job(BaseModel):
     url: str
     apply_url: str = ""
     apply_email: str = ""
+    email_source: str = ""  # "posting", "careers page", "company list" or "you"
     description: str = ""
     posted_at: datetime | None = None
     quick_score: int = 0

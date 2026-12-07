@@ -8,11 +8,11 @@ import { requireSession } from "@/lib/server/session";
 
 export async function findJobs(): Promise<ActionState> {
   await requireSession();
-  const r = await api<{ found: number; kept: number; new: number; sources: Record<string, string> }>("/api/jobs/refresh", { method: "POST" });
+  const r = await api<{ found: number; kept: number; new: number; filtered_saved: number; sources: Record<string, string> }>("/api/jobs/refresh", { method: "POST" });
   revalidatePath("/");
   if (!r.ok) return { message: r.message };
   const broken = Object.entries(r.data.sources).filter(([, v]) => v.startsWith("error")).map(([k]) => k);
-  return { ok: true, message: `Read ${r.data.found} jobs, ${r.data.kept} fit, ${r.data.new} new.` + (broken.length ? ` Not reachable now: ${broken.join(", ")}.` : "") };
+  return { ok: true, message: `Read ${r.data.found} jobs, ${r.data.kept} fit, ${r.data.new} new, ${r.data.filtered_saved} more saved as filtered out.` + (broken.length ? ` Not reachable now: ${broken.join(", ")}.` : "") };
 }
 
 export async function prepareTop(): Promise<ActionState> {
@@ -55,3 +55,15 @@ export async function importJob(_: ActionState, form: FormData): Promise<ActionS
 }
 
 const list = (v: FormDataEntryValue | null) => String(v ?? "").split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+
+export async function outreachNow(): Promise<ActionState> {
+  await requireSession();
+  const r = await api<{ open_applications: { sent: number; companies?: string[]; reason?: string; errors?: string[]; not_contacted_yet?: number };
+    digest: { sent: boolean; reason?: string } }>("/api/agent/outreach", { method: "POST" });
+  revalidatePath("/");
+  if (!r.ok) return { message: r.message };
+  const o = r.data.open_applications;
+  if (o.reason) return { message: `Not sent: ${o.reason}.` };
+  return { ok: true, message: o.sent ? `Sent open applications to ${o.companies?.join(", ")}. ${o.not_contacted_yet} left on your list.`
+    : `Nothing sent today.${o.errors?.length ? " " + o.errors.join("; ") : ""}` };
+}

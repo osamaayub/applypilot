@@ -26,12 +26,35 @@ def to_text(raw: str | None) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", t).strip()
 
 
+# Mailboxes that exist to receive applications. An address like this counts even without "send your CV" next to it.
+HIRING_BOXES = ("careers", "career", "jobs", "job", "hr", "hiring", "recruit", "recruiting", "recruitment", "recruiter", "talent",
+                "apply", "applications", "people", "work", "join", "joinus", "cv", "resume", "resumes")
+NOT_HIRING = ("noreply", "no-reply", "donotreply", "support", "privacy", "abuse", "security", "legal", "billing", "sales",
+              "press", "media", "accessibility", "unsubscribe", "example")
+_OBFUSCATED = re.compile(r"([A-Za-z0-9._%+-]+)\s*[\[(]\s*at\s*[\])]\s*([A-Za-z0-9-]+(?:\s*[\[(]\s*dot\s*[\])]\s*[A-Za-z0-9-]+)+)", re.I)
+
+
+def _deobfuscate(text: str) -> str:
+    """name [at] company [dot] com -> name@company.com"""
+    return _OBFUSCATED.sub(lambda m: m.group(1) + "@" + re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", m.group(2), flags=re.I), text)
+
+
+def is_hiring_box(addr: str) -> bool:
+    local = addr.split("@")[0].lower()
+    return any(local == b or local.startswith(b + ".") or local.startswith(b + "-") or local.startswith(b + "_") or local == b + "s"
+               for b in HIRING_BOXES)
+
+
 def apply_email(text: str) -> str:
     """An address the posting asks you to send a CV to, if there is one."""
+    text = _deobfuscate(text)
     for m in EMAIL.finditer(text):
         around = text[max(0, m.start() - 160): m.end() + 40].lower()
         addr = m.group(0).rstrip(".")
-        if any(w in around for w in ("send", "apply", " cv", "resume", "résumé", "application")) and not addr.lower().startswith(("noreply", "no-reply")):
+        if any(b in addr.lower() for b in NOT_HIRING):
+            continue
+        asked = any(w in around for w in ("send", "apply", " cv", "resume", "résumé", "application", "email us", "e-mail us", "reach out"))
+        if asked or is_hiring_box(addr):
             return addr
     return ""
 

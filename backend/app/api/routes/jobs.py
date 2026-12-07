@@ -23,6 +23,18 @@ async def prepare_top(a: AgentDep):
     return await run_in_threadpool(a.daily_prepare, 3)
 
 
+@router.get("/queue")
+async def queue(a: AgentDep):
+    """Prepared jobs you submit yourself on the website (no application email), best first."""
+    return await run_in_threadpool(a.queue)
+
+
+@router.post("/agent/outreach")
+async def outreach_now(a: AgentDep):
+    """The settings page's "Send open applications now": same as the daily cron step 4."""
+    return await run_in_threadpool(a.daily_outreach)
+
+
 @router.get("/jobs")
 async def jobs(a: AgentDep, status: str | None = None):
     js = await run_in_threadpool(a.store.list_jobs, status, 300)

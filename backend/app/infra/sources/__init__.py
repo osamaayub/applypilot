@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from app.domain.models import Job, Preferences
-from app.infra.sources import arbeitnow, ats, remoteok, remotive, weworkremotely
+from app.infra.sources import arbeitnow, ats, himalayas, jobicy, remoteok, remotive, weworkremotely
 from app.infra.sources.base import apply_email, job_id
 
 __all__ = ["fetch_all", "apply_email", "job_id"]
@@ -27,6 +27,8 @@ def fetch_all(prefs: Preferences, client: httpx.Client | None = None) -> tuple[l
         "Remotive": lambda: remotive.fetch(client),
         "Arbeitnow": lambda: arbeitnow.fetch(client),
         "We Work Remotely": lambda: weworkremotely.fetch(client),
+        "Himalayas": lambda: himalayas.fetch(client),
+        "Jobicy": lambda: jobicy.fetch(client),
     }
     for t in prefs.companies_greenhouse:
         tasks[f"Greenhouse ({t})"] = lambda t=t: ats.greenhouse(client, t)

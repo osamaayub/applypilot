@@ -10,6 +10,7 @@ from app.core.security import untrusted
 from app.domain import honesty
 from app.domain.models import Application, Job, Resume, SkillGroup, Tailored, TailoredBullet
 from app.infra import pdf
+from app.infra.careers import employer_domain
 from app.services.context import AgentError, Context
 from app.services.profiles import Profiles
 
@@ -109,7 +110,7 @@ class Preparer:
 
     def daily_prepare(self, max_jobs: int = 4) -> dict:
         start, p = time.monotonic(), self.profiles.get()
-        done, errors = [], []
+        done, errors, found = [], [], 0
         for job in self.ctx.store.list_jobs(status="new", limit=50):
             if len(done) >= max_jobs or time.monotonic() - start > self.ctx.settings.time_budget_s - 15:
                 break
@@ -120,7 +121,25 @@ class Preparer:
                 done.append(a.score)
                 if a.score < p.preferences.min_score_to_prepare:
                     self.ctx.store.set_job_status(job.id, "skipped")
+                elif a.score >= p.preferences.min_score_to_apply and not job.apply_email and p.preferences.find_hiring_emails:
+                    if self.find_email(job):
+                        found += 1
             except Exception as e:  # noqa: BLE001 - one bad job must not stop the run
                 errors.append(f"{job.title}: {type(e).__name__}")
                 log.warning("prepare %s failed: %s", job.id, e)
-        return {"prepared": len(done), "scores": done, "errors": errors}
+        return {"prepared": len(done), "scores": done, "emails_found": found, "errors": errors}
+
+    def find_email(self, job: Job) -> str:
+        """A good match whose posting has no email: look for careers@/jobs@ on the employer's own website."""
+        domain = employer_domain(job.apply_url, job.url)
+        if not domain:
+            return ""
+        try:
+            email = self.ctx.lookup_email(domain)
+        except Exception as e:  # noqa: BLE001
+            log.info("email lookup for %s failed: %s", domain, e)
+            return ""
+        if email:
+            self.ctx.store.set_apply_email(job.id, email, "careers page")
+            self.ctx.store.log("prepare", f"Found {job.company}'s hiring email on their website: {email}")
+        return email

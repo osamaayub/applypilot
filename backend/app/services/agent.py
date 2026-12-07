@@ -3,6 +3,7 @@
     Finder    find jobs        (sources -> filters -> store)
     Preparer  prepare a job    (AI match, cover letter, tailoring -> honesty checks -> store)
     Applier   apply            (email only when the posting asks for it, exactly once, within the cap)
+    Outreach  open applications to your company list, the to-do queue and its daily digest
 
 Routes and crons talk to this facade; each service can also be used and tested on its own."""
 
@@ -13,6 +14,7 @@ from app.infra.store import Store
 from app.services.applier import Applier
 from app.services.context import AgentError, Context
 from app.services.finder import Finder
+from app.services.outreach import Outreach
 from app.services.preparer import Preparer
 from app.services.profiles import Profiles
 
@@ -26,6 +28,7 @@ class Agent:
         self.finder = Finder(self.ctx, self.profiles)
         self.preparer = Preparer(self.ctx, self.profiles)
         self.applier = Applier(self.ctx, self.profiles, self.preparer)
+        self.outreach = Outreach(self.ctx, self.profiles, self.preparer, self.applier)
 
     # shared state, settable in tests (agent.chains = ..., agent.send = ...)
     store = property(lambda self: self.ctx.store)
@@ -33,6 +36,8 @@ class Agent:
     s = property(lambda self: self.ctx.settings, lambda self, v: setattr(self.ctx, "settings", v))
     fetch = property(lambda self: self.ctx.fetch, lambda self, v: setattr(self.ctx, "fetch", v))
     send = property(lambda self: self.ctx.send, lambda self, v: setattr(self.ctx, "send", v))
+    lookup_email = property(lambda self: self.ctx.lookup_email, lambda self, v: setattr(self.ctx, "lookup_email", v))
+    read_site = property(lambda self: self.ctx.read_site, lambda self, v: setattr(self.ctx, "read_site", v))
 
     def profile(self):
         return self.profiles.get()
@@ -66,3 +71,15 @@ class Agent:
 
     def daily_apply(self) -> dict:
         return self.applier.daily_apply()
+
+    def daily_outreach(self) -> dict:
+        """Cron step 4: open applications first (they use the cap), then the digest of jobs waiting for you."""
+        opened = self.outreach.daily_open_applications()
+        try:
+            digest = self.outreach.daily_digest()
+        except AgentError as e:
+            digest = {"sent": False, "reason": str(e)}
+        return {"open_applications": opened, "digest": digest}
+
+    def queue(self) -> list[dict]:
+        return self.outreach.queue()
