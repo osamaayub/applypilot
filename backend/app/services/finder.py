@@ -24,11 +24,18 @@ class Finder:
                 seen |= {j.id, key}
                 rest.append(j.model_copy(update={"status": "filtered", "quick_score": quick_score(j, p.resume)}))
         new = self.ctx.store.upsert_jobs(kept)
+        fixed = 0
+        for j in kept:  # email rules improve over time: re-check jobs nobody has acted on yet
+            old = self.ctx.store.get_job(j.id)
+            if old and old.status == "new" and old.email_source in ("", "posting") and old.apply_email != j.apply_email:
+                self.ctx.store.set_apply_email(j.id, j.apply_email, "posting" if j.apply_email else "")
+                fixed += 1
         saved = self.ctx.store.upsert_jobs(rest)
         pruned = self.ctx.store.prune_filtered()
         self.ctx.store.log("refresh", f"Read {len(found)} jobs: {len(kept)} fit Islamabad/remote and your roles ({new} new); "
                                       f"{saved} more saved as filtered out.")
-        return {"found": len(found), "kept": len(kept), "new": new, "filtered_saved": saved, "pruned": pruned, "sources": report}
+        return {"found": len(found), "kept": len(kept), "new": new, "filtered_saved": saved, "pruned": pruned,
+                "emails_rechecked": fixed, "sources": report}
 
     def import_job(self, title: str, company: str, url: str, location: str, apply_email: str, description: str) -> Job:
         resume = self.profiles.get().resume

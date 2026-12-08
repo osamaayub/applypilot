@@ -79,3 +79,7 @@ def test_apply_email_rules():
     assert apply_email("Contact jobs@acme.io") == "jobs@acme.io"
     assert apply_email("Send your CV to jane [at] acme [dot] co [dot] uk") == "jane@acme.co.uk"
     assert apply_email("no-reply@acme.io will confirm your application") == ""
+    # a real posting (G-P): the careers@ address is only for disability accommodations; applying is via a link
+    gp = ("G-P also is committed to providing reasonable accommodations to individuals with disabilities. If you need an "
+          "accommodation due to a disability during the interview process, please contact us at careers@g-p.com. To apply: https://x")
+    assert apply_email(gp) == ""

@@ -31,6 +31,8 @@ HIRING_BOXES = ("careers", "career", "jobs", "job", "hr", "hiring", "recruit", "
                 "apply", "applications", "people", "work", "join", "joinus", "cv", "resume", "resumes")
 NOT_HIRING = ("noreply", "no-reply", "donotreply", "support", "privacy", "abuse", "security", "legal", "billing", "sales",
               "press", "media", "accessibility", "unsubscribe", "example")
+NOT_FOR_APPLYING = ("accommodation", "disabilit", "privacy", "data protection", "gdpr", "fraud", "scam", "unsubscribe",
+                    "if you have questions", "for questions", "report ")
 _OBFUSCATED = re.compile(r"([A-Za-z0-9._%+-]+)\s*[\[(]\s*at\s*[\])]\s*([A-Za-z0-9-]+(?:\s*[\[(]\s*dot\s*[\])]\s*[A-Za-z0-9-]+)+)", re.I)
 
 
@@ -52,6 +54,9 @@ def apply_email(text: str) -> str:
         around = text[max(0, m.start() - 160): m.end() + 40].lower()
         addr = m.group(0).rstrip(".")
         if any(b in addr.lower() for b in NOT_HIRING):
+            continue
+        # "If you need an accommodation ... contact careers@..." is not where applications go
+        if any(w in around for w in NOT_FOR_APPLYING):
             continue
         asked = any(w in around for w in ("send", "apply", " cv", "resume", "résumé", "application", "email us", "e-mail us", "reach out"))
         if asked or is_hiring_box(addr):

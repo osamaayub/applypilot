@@ -135,3 +135,10 @@ def test_import_and_pdf(agent):
     assert agent.resume_pdf(None)[:4] == b"%PDF"
     agent.prepare(j.id)
     assert agent.resume_pdf(j.id)[:4] == b"%PDF"
+
+
+def test_refresh_clears_an_email_that_was_wrongly_detected(agent):
+    agent.store.upsert_jobs([job(id="gp", apply_email="careers@g-p.com")])
+    agent.fetch = lambda prefs: ([job(id="gp", apply_email="")], {"Test": "1 job"})
+    assert agent.refresh()["emails_rechecked"] == 1
+    assert agent.store.get_job("gp").apply_email == ""
