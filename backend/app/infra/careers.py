@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.domain.models import Job
 from app.infra.sources.base import EMAIL, NOT_HIRING, UA, _deobfuscate, is_hiring_box, to_text
 
 log = logging.getLogger("applypilot.careers")
@@ -16,14 +17,48 @@ log = logging.getLogger("applypilot.careers")
 # Job boards and ATS hosts: their domain is not the employer's.
 NOT_EMPLOYER = ("remoteok", "remotive", "arbeitnow", "weworkremotely", "himalayas", "jobicy", "greenhouse", "lever.co", "ashbyhq",
                 "workable", "linkedin", "indeed", "upwork", "glassdoor", "wellfound", "angel.co", "rozee", "bayt", "smartrecruiters",
-                "bamboohr", "breezy", "recruitee", "teamtailor", "personio", "jobvite", "icims", "myworkdayjobs", "google.com", "forms.gle")
+                "bamboohr", "lnkd.in", "bit.ly", "breezy", "recruitee", "teamtailor", "personio", "jobvite", "icims", "myworkdayjobs", "google.com", "forms.gle")
 PAGES = ("/careers", "/jobs", "/join-us", "/contact", "")
+
+
+FREE_MAIL = ("gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com", "aol.com", "gmx.com")
+_DOMAIN = re.compile(r"(?<![@\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w@-])", re.I)
+
+
+def _is_board(host: str) -> bool:
+    """Whole labels only: lever.co is a job board, clever.com is an employer."""
+    return any(host == b or host.endswith("." + b) if "." in b else b in host.split(".") for b in NOT_EMPLOYER)
+
+
+def _squash(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\b(?:inc|llc|ltd|limited|gmbh|corp|pvt|private)\b", "", name.lower()))
+
+
+def _is_companys(domain: str, company: str) -> bool:
+    label, name = _squash(domain.split(".")[0]), _squash(company)
+    return len(label) >= 3 and (label == name or (min(len(label), len(name)) >= 4 and (name.startswith(label) or label.startswith(name))))
+
+
+def domain_in_text(text: str, company: str) -> str:
+    """The company's own website, when the posting mentions it (job board links don't lead there)."""
+    return next((d for m in _DOMAIN.finditer(text) if (d := employer_domain(m.group(0).lower())) and _is_companys(d, company)), "")
+
+
+def email_is_employers(job: Job) -> bool:
+    """Is this address safe to send a CV to without you looking? Anyone can put any address in a posting."""
+    if job.email_source in ("careers page", "company list", "you"):
+        return True
+    host = job.apply_email.rpartition("@")[2].lower()
+    if not host or host in FREE_MAIL:
+        return False
+    domain = employer_domain(host)
+    return bool(domain) and (domain == employer_domain(job.apply_url, job.url) or _is_companys(domain, job.company))
 
 
 def employer_domain(*urls: str) -> str:
     for u in urls:
         host = (urlparse(u if "://" in u else f"https://{u}").hostname or "").lower() if u else ""
-        if host and not any(b in host for b in NOT_EMPLOYER):
+        if host and not _is_board(host):
             parts = host.split(".")
             return ".".join(parts[-3:] if len(parts) > 2 and len(parts[-2]) <= 3 else parts[-2:])  # acme.com.pk, acme.co.uk
     return ""

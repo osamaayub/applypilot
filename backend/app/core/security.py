@@ -9,6 +9,7 @@ Client IP: the frontend forwards the visitor's IP. We only trust it because the 
 authenticated, and we parse it strictly so a crafted header can't become a database key."""
 
 import ipaddress
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -69,5 +70,9 @@ def clean_ip(value: str | None) -> str | None:
 
 
 def untrusted(text: str, tag: str) -> str:
-    """User text goes inside <tag>...</tag> in prompts. Remove any copy of the tag so the text can't close it early."""
-    return text.replace(f"<{tag}>", "").replace(f"</{tag}>", "")
+    """User text goes inside <tag>...</tag> in prompts. Remove any copy of the tag (any case or spacing) so the text can't
+    close it early. Repeats until nothing changes, so removing one copy can't assemble another."""
+    rx = re.compile(rf"<\s*/?\s*{re.escape(tag)}\b[^<>]*>?", re.I)
+    while (cleaned := rx.sub(" ", text)) != text:
+        text = cleaned
+    return text

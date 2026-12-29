@@ -17,9 +17,9 @@ decides what survives:
 |---|---|
 | Claim a requirement with a made-up quote | The quote must appear in your resume, or the requirement counts as missing |
 | Reword a bullet and add "GraphQL" or change 1,200 to 9,999 | Any new number or technology reverts that bullet to your original words |
-| Write "I led a team of 12" in the cover letter | Sentences with numbers or technologies you don't have are removed |
+| Write "I led a team of twelve" in the cover letter | Sentences with numbers, technologies, employers, degrees or leadership your resume doesn't have are removed; if too little is left, a plain letter from your own words is used |
 | Decide the score | The score is computed in code: must = 3, nice = 1, partial = half, a missing must-have caps it at 69 |
-| Send the same application twice (cron + a click) | An atomic `prepared → sending` update in Postgres: only one sender wins |
+| Send the same application twice (cron + a click, or one job on two boards) | An atomic `prepared → sending` update in Postgres: only one sender wins. An interrupted send is never repeated until you confirm it didn't go out |
 
 Every change is listed in the dashboard ("Kept your original wording for one bullet (added technologies ['graphql'])").
 
@@ -95,14 +95,14 @@ Gmail. For everything else it prepares the cover letter and tailored PDF, and gi
 - **Match** with verified quotes and a deterministic score.
 - **Cover letter** grounded in your resume (editable; edits are checked too).
 - **Tailored resume**: reordered skills and bullets, reworded in the job's language, rendered to a one-page PDF.
-- **Autopilot**: email applications every morning above your score threshold, with a daily cap.
+- **Autopilot**: email applications every morning above your score threshold, with a daily cap (manual sends count too). Skips postings older than your limit, and leaves you the ones whose address doesn't match the company.
 - **Activity log** of everything the agent did.
 
 ## Security
 
 | Risk | Protection |
 |---|---|
-| Strangers calling the API (and your Gmail) | The API only accepts requests carrying the frontend's **Vercel OIDC token** (signed by Vercel, checked against Vercel's keys and project name). No shared secret. |
+| Strangers calling the API (and your Gmail) | The API only accepts requests carrying the frontend's **Vercel OIDC token** (signed by Vercel, checked against Vercel's keys and project name). No shared secret. On Vercel, a missing or incomplete `OIDC_*` setting makes the API refuse everyone. |
 | Strangers using the dashboard | Sign-up and sign-in in the FastAPI backend. Only one account can exist: the first sign-up becomes the owner and the database refuses a second one. Passwords are hashed with scrypt; five wrong passwords lock sign-in for 15 minutes. The API issues a random session token (only its SHA-256 is stored), kept in an httpOnly cookie and checked by the API on every request, including the PDF route. |
 | Anyone triggering the cron | `/api/cron/*` need Vercel Cron's `CRON_SECRET`; the frontend's token is not enough. |
 | Prompt injection in a job posting | Postings go in `<job>` tags as untrusted data; the model is told never to follow instructions inside them, and the honesty checks don't trust the model anyway. |
@@ -117,7 +117,7 @@ Gmail. For everything else it prepares the cover letter and tailored PDF, and gi
 | FastAPI + LangChain structured output | Every AI answer is a validated Pydantic object, never text to parse |
 | Groq free tier (`openai/gpt-oss-120b`) | Free; Gemini or a local Ollama model are a one-line switch |
 | No vector store here | A resume is ~30 lines: the model sees all of it with ids, and quotes are verified against it. (FitScore, the sister project, shows the RAG version.) |
-| Retries with a 25 s timeout | Free models sometimes return output that doesn't fit the schema; three tries, still under 60 s |
+| Up to three tries, 14 s each | Free models sometimes return output that doesn't fit the schema; no try starts that couldn't finish within 54 s |
 | fpdf2 for the PDF | Pure Python, tiny, fast in a serverless function |
 | Neon Postgres | Real database with atomic updates for at-most-once sending |
 
@@ -144,8 +144,8 @@ Put your own resume in **Resume and settings** (JSON), or as `backend/app/data/r
 ## Tests
 
 ```bash
-cd backend && pytest -q                       # 31 tests, no network, no API key
-TEST_DATABASE_URL=postgresql://... pytest -q  # + 3 on real Postgres (empties its tables: never production)
+cd backend && pytest -q                       # no network, no API key
+TEST_DATABASE_URL=postgresql://... pytest -q  # + the same rules on real Postgres (empties its tables: never production)
 ```
 
 They cover the honesty rules (invented quotes, added numbers and technologies, cover letter claims), the Pakistan location filter,
@@ -158,7 +158,7 @@ Two Vercel projects from this repo: **backend** (root `backend`, Python) and **f
 
 Backend env: `GROQ_API_KEY`, `DATABASE_URL`, `CRON_SECRET`, `OIDC_ISSUER=https://oidc.vercel.com/<team>`,
 `OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `SMTP_USER`, `SMTP_PASSWORD`.
-The crons in `backend/vercel.json` run at 07:00, 07:15, 07:30 and 07:45 Pakistan time (refresh, prepare, apply, outreach). On Vercel's free plan each may start any time within its hour.
+The crons in `backend/vercel.json` run at 07:00, 08:00, 09:00 and 10:00 Pakistan time (refresh, prepare, apply, outreach). On Vercel's free plan each may start any time within its hour, so each has its own hour to keep them in order.
 
 Frontend env: `API_URL=https://<backend>.vercel.app`. Open the site once and create your account; sign-up then closes.
 

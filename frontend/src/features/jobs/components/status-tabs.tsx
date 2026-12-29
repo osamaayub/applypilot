@@ -4,6 +4,7 @@ import type { Status } from "@/lib/types";
 export const TABS: { id: Status; label: string }[] = [
   { id: "new", label: "New" },
   { id: "prepared", label: "Ready to apply" },
+  { id: "sending", label: "Check if sent" },
   { id: "applied", label: "Applied" },
   { id: "failed", label: "Failed" },
   { id: "skipped", label: "Skipped" },

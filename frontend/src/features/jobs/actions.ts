@@ -20,7 +20,8 @@ export async function prepareTop(): Promise<ActionState> {
   const r = await api<{ prepared: number; scores: number[]; errors: string[] }>("/api/agent/prepare-top", { method: "POST" });
   revalidatePath("/");
   if (!r.ok) return { message: r.message };
-  return { ok: true, message: r.data.prepared ? `Prepared ${r.data.prepared}: scores ${r.data.scores.join(", ")}.` : "Nothing new to prepare. Find jobs first." };
+  if (!r.data.prepared && r.data.errors.length) return { message: `The AI couldn't prepare any job: ${r.data.errors.slice(0, 3).join("; ")}. Please try again in a few minutes.` };
+  return { ok: true, message: r.data.prepared ? `Prepared ${r.data.prepared}: scores ${r.data.scores.join(", ")}.${r.data.errors.length ? ` ${r.data.errors.length} failed.` : ""}` : "Nothing new to prepare. Find jobs first." };
 }
 
 export async function prepare(jobId: string): Promise<ActionState> {
@@ -40,8 +41,13 @@ export async function markApplied(jobId: string): Promise<ActionState> {
   return run(`/api/jobs/${encodeURIComponent(jobId)}/mark-applied`, { method: "POST" }, "Marked as applied.", [`/jobs/${jobId}`, "/"]);
 }
 
+export async function markNotSent(jobId: string): Promise<ActionState> {
+  return run(`/api/jobs/${encodeURIComponent(jobId)}/not-sent`, { method: "POST" }, "You can send it again.", [`/jobs/${jobId}`, "/"]);
+}
+
 export async function skip(jobId: string): Promise<ActionState> {
-  await run(`/api/jobs/${encodeURIComponent(jobId)}/skip`, { method: "POST" }, "Skipped.", ["/"]);
+  const r = await run(`/api/jobs/${encodeURIComponent(jobId)}/skip`, { method: "POST" }, "Skipped.", ["/"]);
+  if (!r?.ok) return r;
   redirect("/");
 }
 

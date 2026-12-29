@@ -38,6 +38,15 @@ class Settings(BaseSettings):
     app_url: str = "https://applypilot-osamaayub.vercel.app"  # the dashboard, linked from the daily digest email
 
     time_budget_s: float = 45.0  # stop starting new AI work after this many seconds (Vercel limit is 60)
+    hard_limit_s: float = 54.0  # no AI attempt may start that could still be running after this
+
+    vercel: str | None = None  # set by Vercel ("1"); there the API refuses to run without caller authentication
+
+    @property
+    def oidc_state(self) -> Literal["on", "off", "broken"]:
+        """off is for local dev only. A partly filled-in configuration is a mistake, never a reason to accept anyone."""
+        given = [bool(v) for v in (self.oidc_issuer, self.oidc_audience, self.oidc_project)]
+        return "on" if all(given) else "broken" if any(given) or self.vercel else "off"
 
     @property
     def ai_ready(self) -> bool:

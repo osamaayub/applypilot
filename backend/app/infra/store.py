@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
+from app.domain.filters import job_key
 from app.domain.models import Application, Job, Profile
 
 DDL = """
@@ -31,6 +32,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at timestamptz NOT NULL DEFAULT now());
 """
 
+EDITABLE = ("prepared", "failed")  # an application that is being sent, or was sent, is never overwritten
+DUPLICATE_DAYS = 180  # the same role at the same company counts as the same job for this long
+
 
 class Store(Protocol):
     def get_profile(self) -> Profile | None: ...
@@ -39,9 +43,13 @@ class Store(Protocol):
     def list_jobs(self, status: str | None = None, limit: int = 200) -> list[Job]: ...
     def get_job(self, job_id: str) -> Job | None: ...
     def set_job_status(self, job_id: str, status: str) -> None: ...
-    def save_application(self, a: Application) -> None: ...
+    def save_application(self, a: Application, replacing: tuple[str, ...] = EDITABLE) -> bool: ...
     def get_application(self, job_id: str) -> Application | None: ...
     def claim_for_sending(self, job_id: str) -> bool: ...
+    def duplicate_of(self, job_id: str) -> Job | None: ...
+    def known_keys(self) -> dict[str, set[str]]: ...
+    def set_fit(self, rows: list[tuple[str, str, int]]) -> None: ...
+    def counts(self) -> dict[str, int]: ...
     def applied_today(self) -> int: ...
     def log(self, kind: str, message: str) -> None: ...
     def events(self, limit: int = 30) -> list[dict]: ...
@@ -52,7 +60,8 @@ class Store(Protocol):
     def has_user(self) -> bool: ...
     def create_owner(self, email: str, password_hash: str) -> int | None: ...
     def get_user(self, email: str) -> dict | None: ...
-    def set_login_failures(self, user_id: int, failed: int, locked_until: datetime | None) -> None: ...
+    def begin_login(self, user_id: int, limit: int, now: datetime, lock_until: datetime) -> tuple[bool, datetime | None]: ...
+    def clear_login_failures(self, user_id: int) -> None: ...
     def create_session(self, token_hash: str, user_id: int, expires_at: datetime) -> None: ...
     def session_user(self, token_hash: str) -> dict | None: ...
     def delete_session(self, token_hash: str) -> None: ...
@@ -68,9 +77,8 @@ class MemoryStore:
         self.profile: Profile | None = None
         self.jobs: dict[str, Job] = {}
         self.apps: dict[str, Application] = {}
-        self.sending: set[str] = set()
         self._events: list[dict] = []
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.users: dict[str, dict] = {}
         self.sessions: dict[str, dict] = {}
 
@@ -100,9 +108,14 @@ class MemoryStore:
         if job_id in self.jobs:
             self.jobs[job_id] = self.jobs[job_id].model_copy(update={"status": status})
 
-    def save_application(self, a):
-        self.apps[a.job_id] = a
-        self.set_job_status(a.job_id, a.status)
+    def save_application(self, a, replacing=EDITABLE):
+        with self._lock:
+            old = self.apps.get(a.job_id)
+            if old and old.status not in replacing:
+                return False
+            self.apps[a.job_id] = a
+            self.set_job_status(a.job_id, a.status)
+            return True
 
     def get_application(self, job_id):
         return self.apps.get(job_id)
@@ -110,14 +123,46 @@ class MemoryStore:
     def claim_for_sending(self, job_id):
         with self._lock:
             a = self.apps.get(job_id)
-            if not a or a.status != "prepared" or job_id in self.sending:
+            if not a or a.status not in EDITABLE or self.duplicate_of(job_id):
                 return False
-            self.sending.add(job_id)
+            self.apps[job_id] = a.model_copy(update={"status": "sending", "sending_at": datetime.now(timezone.utc), "error": ""})
+            self.set_job_status(job_id, "sending")
             return True
+
+    def duplicate_of(self, job_id):
+        me = self.jobs.get(job_id)
+        key = job_key(me.company, me.title) if me else ""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=DUPLICATE_DAYS)
+        for a in self.apps.values():
+            j = self.jobs.get(a.job_id)
+            when = a.applied_at or a.sending_at or a.created_at
+            if key and j and j.id != job_id and a.status in ("applied", "sending") and (not when or when > cutoff) and job_key(j.company, j.title) == key:
+                return j
+        return None
+
+    def known_keys(self):
+        out: dict[str, set[str]] = {}
+        cutoff = datetime.now(timezone.utc) - timedelta(days=DUPLICATE_DAYS)
+        for j in self.jobs.values():
+            if j.status != "filtered" and (not j.created_at or j.created_at > cutoff) and (k := job_key(j.company, j.title)):
+                out.setdefault(k, set()).add(j.id)
+        return out
+
+    def set_fit(self, rows):
+        for job_id, status, score in rows:
+            if job_id in self.jobs and self.jobs[job_id].status in ("new", "filtered"):
+                self.jobs[job_id] = self.jobs[job_id].model_copy(update={"status": status, "quick_score": score})
+
+    def counts(self):
+        out: dict[str, int] = {}
+        for j in self.jobs.values():
+            out[j.status] = out.get(j.status, 0) + 1
+        return out
 
     def applied_today(self):
         start = _day_start()
-        return sum(1 for a in self.apps.values() if a.applied_at and a.applied_at >= start and a.channel == "email")
+        return sum(1 for a in self.apps.values() if (a.status == "applied" and a.channel == "email" and a.applied_at and a.applied_at >= start)
+                   or (a.status == "sending" and a.sending_at and a.sending_at >= start))
 
     def log(self, kind, message):
         self._events.append({"at": datetime.now(timezone.utc).isoformat(), "kind": kind, "message": message})
@@ -154,10 +199,19 @@ class MemoryStore:
         u = self.users.get(email)
         return dict(u) if u else None
 
-    def set_login_failures(self, user_id, failed, locked_until):
+    def begin_login(self, user_id, limit, now, lock_until):
+        with self._lock:
+            u = next(u for u in self.users.values() if u["id"] == user_id)
+            if u["locked_until"] and u["locked_until"] > now:
+                return False, u["locked_until"]
+            last = u["failed_logins"] + 1 >= limit
+            u.update(failed_logins=0 if last else u["failed_logins"] + 1, locked_until=lock_until if last else None)
+            return True, u["locked_until"]
+
+    def clear_login_failures(self, user_id):
         for u in self.users.values():
             if u["id"] == user_id:
-                u.update(failed_logins=failed, locked_until=locked_until)
+                u.update(failed_logins=0, locked_until=None)
 
     def create_session(self, token_hash, user_id, expires_at):
         self.sessions[token_hash] = {"user_id": user_id, "expires_at": expires_at}
@@ -230,23 +284,71 @@ class PgStore:
     def set_job_status(self, job_id, status):
         self._q("UPDATE jobs SET status = %s WHERE id = %s", (status, job_id))
 
-    def save_application(self, a):
+    def save_application(self, a, replacing=EDITABLE):
         with self.pool.connection() as c, c.transaction():
-            c.execute("""INSERT INTO applications (job_id, data, status, applied_at) VALUES (%s, %s, %s, %s)
-                         ON CONFLICT (job_id) DO UPDATE SET data = EXCLUDED.data, status = EXCLUDED.status, applied_at = EXCLUDED.applied_at""",
-                      (a.job_id, json.dumps(a.model_dump(mode="json")), a.status, a.applied_at))
+            cur = c.execute("""INSERT INTO applications (job_id, data, status, applied_at) VALUES (%s, %s, %s, %s)
+                         ON CONFLICT (job_id) DO UPDATE SET data = EXCLUDED.data, status = EXCLUDED.status, applied_at = EXCLUDED.applied_at
+                         WHERE applications.status = ANY(%s)""",
+                            (a.job_id, json.dumps(a.model_dump(mode="json")), a.status, a.applied_at, list(replacing)))
+            if cur.rowcount != 1:
+                return False
             c.execute("UPDATE jobs SET status = %s WHERE id = %s", (a.status, a.job_id))
+            return True
 
     def get_application(self, job_id):
-        r = self._q("SELECT data FROM applications WHERE job_id = %s", (job_id,), "one")
-        return Application.model_validate(r[0]) if r else None
+        r = self._q("SELECT data, status FROM applications WHERE job_id = %s", (job_id,), "one")
+        return Application.model_validate(r[0] | {"status": r[1]}) if r else None  # the column is the truth
 
     def claim_for_sending(self, job_id):
-        # Only one caller can move prepared -> sending; everyone else gets 0 rows.
-        return self._q("UPDATE applications SET status = 'sending' WHERE job_id = %s AND status = 'prepared'", (job_id,)) == 1
+        # Only one caller can move an application to sending; everyone else gets 0 rows. The lock makes the
+        # duplicate check safe too, when copies of one job from two boards are sent at the same moment.
+        with self.pool.connection() as c, c.transaction():
+            c.execute("SELECT pg_advisory_xact_lock(727401)")
+            if self._duplicate(c, job_id):
+                return False
+            now = json.dumps({"sending_at": datetime.now(timezone.utc).isoformat(), "status": "sending", "error": ""})
+            cur = c.execute("UPDATE applications SET status = 'sending', data = data || %s::jsonb WHERE job_id = %s AND status = ANY(%s)",
+                            (now, job_id, list(EDITABLE)))
+            if cur.rowcount != 1:
+                return False
+            c.execute("UPDATE jobs SET status = 'sending' WHERE id = %s", (job_id,))
+            return True
+
+    def _duplicate(self, c, job_id) -> str | None:
+        me = c.execute("SELECT company, title FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        key = job_key(*me) if me else ""
+        if not key:
+            return None
+        rows = c.execute("""SELECT j.id, j.company, j.title FROM applications a JOIN jobs j ON j.id = a.job_id
+                            WHERE a.status IN ('applied', 'sending') AND j.id <> %s AND coalesce(a.applied_at, a.created_at) > %s""",
+                         (job_id, datetime.now(timezone.utc) - timedelta(days=DUPLICATE_DAYS))).fetchall()
+        return next((r[0] for r in rows if job_key(r[1], r[2]) == key), None)
+
+    def duplicate_of(self, job_id):
+        with self.pool.connection() as c:
+            other = self._duplicate(c, job_id)
+        return self.get_job(other) if other else None
+
+    def known_keys(self):
+        out: dict[str, set[str]] = {}
+        for i, company, title in self._q("SELECT id, company, title FROM jobs WHERE status <> 'filtered' AND created_at > %s",
+                                         (datetime.now(timezone.utc) - timedelta(days=DUPLICATE_DAYS),), "all"):
+            if k := job_key(company, title):
+                out.setdefault(k, set()).add(i)
+        return out
+
+    def set_fit(self, rows):
+        if rows:
+            with self.pool.connection() as c, c.cursor() as cur:
+                cur.executemany("UPDATE jobs SET status = %s, quick_score = %s WHERE id = %s AND status IN ('new', 'filtered')",
+                                [(status, score, i) for i, status, score in rows])
+
+    def counts(self):
+        return dict(self._q("SELECT status, count(*) FROM jobs GROUP BY status", fetch="all"))
 
     def applied_today(self):
-        r = self._q("SELECT count(*) FROM applications WHERE status = 'applied' AND applied_at >= %s AND data->>'channel' = 'email'", (_day_start(),), "one")
+        r = self._q("""SELECT count(*) FROM applications WHERE (status = 'applied' AND applied_at >= %s AND data->>'channel' = 'email')
+                       OR (status = 'sending' AND (data->>'sending_at')::timestamptz >= %s)""", (_day_start(), _day_start()), "one")
         return int(r[0])
 
     def log(self, kind, message):
@@ -279,8 +381,15 @@ class PgStore:
         r = self._q("SELECT id, email, password_hash, failed_logins, locked_until FROM users WHERE email = %s", (email,), "one")
         return dict(zip(("id", "email", "password_hash", "failed_logins", "locked_until"), r)) if r else None
 
-    def set_login_failures(self, user_id, failed, locked_until):
-        self._q("UPDATE users SET failed_logins = %s, locked_until = %s WHERE id = %s", (failed, locked_until, user_id))
+    def begin_login(self, user_id, limit, now, lock_until):
+        r = self._q("""UPDATE users SET failed_logins = CASE WHEN failed_logins + 1 >= %s THEN 0 ELSE failed_logins + 1 END,
+                                        locked_until = CASE WHEN failed_logins + 1 >= %s THEN %s::timestamptz END
+                       WHERE id = %s AND (locked_until IS NULL OR locked_until <= %s) RETURNING locked_until""",
+                    (limit, limit, lock_until, user_id, now), "one")
+        return (True, r[0]) if r else (False, None)
+
+    def clear_login_failures(self, user_id):
+        self._q("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = %s", (user_id,))
 
     def create_session(self, token_hash, user_id, expires_at):
         self._q("DELETE FROM sessions WHERE expires_at < now()")

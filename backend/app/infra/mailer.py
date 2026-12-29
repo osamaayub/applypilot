@@ -10,6 +10,10 @@ from app.core.config import Settings
 EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
+class Unconfirmed(Exception):
+    """The connection broke while sending: the email may or may not have gone out."""
+
+
 class EmailNotConfigured(Exception):
     pass
 
@@ -20,7 +24,7 @@ def build_message(s: Settings, to: str, subject: str, body: str, pdf: bytes, fil
     msg = EmailMessage()
     msg["From"] = f"{s.sender_name} <{s.smtp_user}>"
     msg["To"] = to
-    msg["Subject"] = subject
+    msg["Subject"] = " ".join(subject.split())
     msg["Reply-To"] = s.smtp_user or ""
     msg.set_content(body)
     msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=filename)
@@ -42,6 +46,14 @@ def build_text_message(s: Settings, to: str, subject: str, body: str) -> EmailMe
 def send(s: Settings, msg: EmailMessage) -> None:
     if not s.email_ready:
         raise EmailNotConfigured("SMTP_USER and SMTP_PASSWORD are not set, so the agent cannot send email")
-    with smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, context=ssl.create_default_context(), timeout=20) as smtp:
+    smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, context=ssl.create_default_context(), timeout=20)
+    try:
         smtp.login(s.smtp_user, s.smtp_password)
-        smtp.send_message(msg)
+        try:
+            smtp.send_message(msg)
+        except (OSError, smtplib.SMTPServerDisconnected) as e:
+            if isinstance(e, smtplib.SMTPException) and not isinstance(e, smtplib.SMTPServerDisconnected):
+                raise  # the server answered with a refusal: definitely not sent
+            raise Unconfirmed(f"the connection to Gmail broke while sending ({type(e).__name__})") from e
+    finally:
+        smtp.close()

@@ -28,9 +28,16 @@ def build_agent() -> Agent:
     return Agent(store=store, chains=chains(chat_model(s)) if s.ai_ready else None, settings=s)
 
 
-def build_auth() -> OidcVerifier | None:
+def _refuse(_token: str | None) -> dict:
+    raise HTTPException(503, "Caller authentication is not configured: set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_PROJECT in Vercel")
+
+
+def build_auth():
     s = get_settings()
-    if s.oidc_issuer and s.oidc_audience and s.oidc_project:
+    if s.oidc_state == "broken":
+        log.error("OIDC_* is missing or incomplete: refusing every request")
+        return _refuse
+    if s.oidc_state == "on":
         return OidcVerifier(issuer=s.oidc_issuer, audience=s.oidc_audience, project=s.oidc_project)
     log.warning("OIDC_* not set: the API accepts any caller (local dev only)")
     return None
@@ -58,7 +65,7 @@ def frontend_only(request: Request, authorization: Annotated[str | None, Header(
 def cron_only(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
     """Vercel Cron sends Authorization: Bearer $CRON_SECRET. The frontend's token is not enough."""
     secret = getattr(request.app.state, "cron_secret", None) or get_settings().cron_secret
-    if not secret or not hmac.compare_digest(authorization or "", f"Bearer {secret}"):
+    if not secret or not hmac.compare_digest((authorization or "").encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "cron only")
 
 
