@@ -82,7 +82,7 @@ TAILOR = ChatPromptTemplate.from_messages([
                "bullets inside each entry, and reword bullets to use the job's vocabulary where the meaning stays true. "
                "You may NOT add numbers, tools, technologies, employers, titles or results that the bullet doesn't already "
                "have, and must keep every number exactly. Return every bullet id once. Headline: the candidate's role "
-               "plus up to 4 of their real technologies that matter most for this job. Summary: 2 or 3 sentences using "
+               "(never a more senior title than the resume has) plus up to 4 of their real technologies that matter most for this job. Summary: 2 or 3 sentences using "
                "only facts already in the resume. " + UNTRUSTED),
     ("human", "<job>\n{job}\n</job>\n\nRESUME HEADLINE: {headline}\nRESUME SUMMARY: {summary}\n\nSKILLS (keep groups and items):\n{skills}"
               "\n\nBULLETS (id: text):\n{bullets}"),

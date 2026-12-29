@@ -54,7 +54,7 @@ class Preparer:
                                                                 "skills": skills, "bullets": "\n".join(f"{i}: {b}" for i, b in bullets)}, deadline)
             letter_out, tailor_out = f_letter.result(), f_tailor.result()
 
-        body, letter_notes = honesty.clean_letter("\n".join(letter_out.paragraphs), resume, job.description, job.company)
+        body, letter_notes = honesty.clean_letter(honesty.plain("\n".join(letter_out.paragraphs)), resume, job.description, job.company)
         if len(body.split()) < MIN_LETTER_WORDS:
             body = self._plain_letter(resume, job)
             letter_notes.append("Too little of the AI's letter was true to your resume, so this one is built from your own words. Please read it.")
@@ -100,7 +100,10 @@ class Preparer:
             if b.id not in original or b.id in seen:
                 continue
             seen.add(b.id)
+            b = b.model_copy(update={"text": honesty.plain(b.text)})
             ok, why = honesty.check_bullet(original[b.id], b.text, allowed)
+            if ok and honesty.claims_senior(b.text, resume):
+                ok, why = False, "claimed seniority"
             if not ok:
                 notes.append(f"Kept your original wording for one bullet ({why}).")
             bullets.append(TailoredBullet(id=b.id, text=b.text.strip() if ok else original[b.id], kept_original=not ok))
@@ -116,8 +119,9 @@ class Preparer:
             return bool(text.strip()) and not (honesty.numbers(text) - resume_nums) and not honesty.new_tech(text, allowed) \
                 and not honesty.unsupported_claims(text, resume.as_text())
 
+        out = out.model_copy(update={"headline": honesty.drop_unearned_rank(honesty.plain(out.headline), resume), "summary": honesty.plain(out.summary)})
         headline = out.headline.strip() if fact_ok(out.headline) else resume.headline
-        summary = out.summary.strip() if fact_ok(out.summary) else resume.summary
+        summary = out.summary.strip() if fact_ok(out.summary) and not honesty.claims_senior(out.summary, resume) else resume.summary
         if headline == resume.headline and out.headline.strip() != resume.headline:
             notes.append("Kept your original headline (the rewrite named something not in your resume).")
         if summary == resume.summary and out.summary.strip() != resume.summary:

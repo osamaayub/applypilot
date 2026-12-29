@@ -1,7 +1,10 @@
 """Tailored resume as a clean one-column PDF (fpdf2: pure Python, small enough for a Vercel function)."""
 
+import unicodedata
+
 from fpdf import FPDF
 
+from app.domain.honesty import plain
 from app.domain.models import Entry, Resume, Tailored
 
 NAVY = (23, 37, 84)
@@ -10,10 +13,13 @@ GREY = (75, 85, 99)
 
 
 def _t(s: str) -> str:
-    """Core PDF fonts are Latin-1; swap the few characters resumes use that aren't."""
-    for a, b in {"–": "-", "—": "-", "’": "'", "‘": "'", "“": '"', "”": '"', "•": "-", " ": " "}.items():
-        s = s.replace(a, b)
-    return s.encode("latin-1", "replace").decode("latin-1")
+    """Core PDF fonts are Latin-1. Use plain punctuation, then the base letter, and drop what has neither (never "?")."""
+    s = plain(s)
+    try:
+        return s.encode("latin-1").decode("latin-1")
+    except UnicodeEncodeError:
+        out = "".join(c if ord(c) < 256 else unicodedata.normalize("NFKD", c) for c in s)
+        return out.encode("latin-1", "ignore").decode("latin-1")
 
 
 def apply_tailoring(resume: Resume, t: Tailored | None) -> Resume:
