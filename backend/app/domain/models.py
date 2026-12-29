@@ -1,9 +1,10 @@
 """Data shapes shared by the API, the agent and the store."""
 
+import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---------- resume ----------
@@ -75,6 +76,7 @@ class Preferences(BaseModel):
     target_companies: list[TargetCompany] = Field(default_factory=list, max_length=300)
     open_applications_per_day: int = Field(default=2, ge=0, le=10)  # counts toward daily_apply_cap
     open_application_role: str = Field(default="Full-Stack Developer", min_length=2, max_length=80)
+    max_job_age_days: int = Field(default=30, ge=1, le=365)  # older postings are not prepared or auto-applied
 
 
 class Profile(BaseModel):
@@ -83,7 +85,13 @@ class Profile(BaseModel):
 
 
 # ---------- jobs ----------
-Status = Literal["new", "skipped", "prepared", "applied", "failed", "filtered"]  # filtered: saved, but not a fit
+def _storable(v: str) -> str:
+    """Postgres text can't hold NUL bytes or lone surrogates."""
+    return v.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
+
+
+# filtered: saved, but not a fit. sending: handed to SMTP; if it stays there, we don't know whether it went out.
+Status = Literal["new", "skipped", "prepared", "sending", "applied", "failed", "filtered"]
 
 
 class Job(BaseModel):
@@ -102,6 +110,17 @@ class Job(BaseModel):
     quick_score: int = 0
     status: Status = "new"
     created_at: datetime | None = None
+
+    @field_validator("title", "company", "location", mode="before")
+    @classmethod
+    def _one_line(cls, v):
+        """Postings contain line breaks and control characters that break email headers and Postgres."""
+        return re.sub(r"[\s\x00-\x1f\x7f]+", " ", _storable(v)).strip() if isinstance(v, str) else v
+
+    @field_validator("description", "url", "apply_url", "apply_email", mode="before")
+    @classmethod
+    def _clean(cls, v):
+        return _storable(v) if isinstance(v, str) else v
 
 
 class Requirement(BaseModel):
@@ -137,10 +156,12 @@ class Application(BaseModel):
     requirements: list[Requirement]
     cover_letter: str
     tailored: Tailored
-    status: Literal["prepared", "applied", "failed"] = "prepared"
+    resume: Resume | None = None  # the resume this was written from; bullet ids only make sense against it
+    status: Literal["prepared", "sending", "applied", "failed"] = "prepared"
     channel: Literal["", "email", "manual"] = ""
     error: str = ""
     applied_at: datetime | None = None
+    sending_at: datetime | None = None
     created_at: datetime | None = None
 
 

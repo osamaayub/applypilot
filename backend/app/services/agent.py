@@ -66,6 +66,9 @@ class Agent:
     def mark_applied(self, job_id: str):
         return self.applier.mark_applied(job_id)
 
+    def mark_not_sent(self, job_id: str):
+        return self.applier.mark_not_sent(job_id)
+
     def skip(self, job_id: str) -> None:
         self.applier.skip(job_id)
 

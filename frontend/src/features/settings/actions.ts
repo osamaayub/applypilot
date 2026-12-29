@@ -51,6 +51,7 @@ export async function saveSettings(_: ActionState, form: FormData): Promise<Acti
       find_hiring_emails: form.get("find_hiring_emails") === "on",
       target_companies: targets.ok,
       open_applications_per_day: Number(form.get("open_applications_per_day")),
+      max_job_age_days: Number(form.get("max_job_age_days")) || current.data.preferences.max_job_age_days,
       open_application_role: String(form.get("open_application_role") ?? "").trim() || "Full-Stack Developer",
     },
   };

@@ -59,17 +59,18 @@ class Auth:
         if user and user["locked_until"] and user["locked_until"] > now:
             minutes = max(1, int((user["locked_until"] - now).total_seconds() // 60) + 1)
             raise AuthError(f"Too many wrong attempts. Try again in {minutes} minutes.", 429)
+        # Count the attempt before checking it, in one atomic step: parallel guesses can't slip past the limit.
+        locked = None
+        if user:
+            allowed, locked = self.store.begin_login(user["id"], MAX_FAILURES, now, now + timedelta(minutes=LOCK_MINUTES))
+            if not allowed:
+                raise AuthError(f"Too many wrong attempts. Try again in {LOCK_MINUTES} minutes.", 429)
         ok = rules.verify_password(password, user["password_hash"] if user else rules.DUMMY_HASH)
         if not user or not ok:
-            if user:
-                failures = user["failed_logins"] + 1
-                locked = now + timedelta(minutes=LOCK_MINUTES) if failures >= MAX_FAILURES else None
-                self.store.set_login_failures(user["id"], 0 if locked else failures, locked)
-                if locked:
-                    self.store.log("auth", "Sign-in locked for 15 minutes after 5 wrong passwords")
+            if locked:
+                self.store.log("auth", "Sign-in locked for 15 minutes after 5 wrong passwords")
             raise AuthError("Wrong email or password.", 401)
-        if user["failed_logins"] or user["locked_until"]:
-            self.store.set_login_failures(user["id"], 0, None)
+        self.store.clear_login_failures(user["id"])
         return self._session(user["id"], user["email"])
 
     def me(self, token: str | None) -> dict | None:

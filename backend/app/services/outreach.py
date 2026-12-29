@@ -2,7 +2,7 @@
 
 Open applications: for each company on your list (Settings > Target companies) that hasn't been contacted,
 write a letter from your resume and the company's website and email it with your resume. Each company is
-contacted once, ever. Runs only with Autopilot on, and counts toward the same daily cap as job applications.
+contacted once, ever; a try that failed before anything was sent is repeated the next day. Runs only with Autopilot on, and counts toward the same daily cap as job applications.
 
 Digest: once a day, an email to yourself listing the prepared jobs you still need to submit on a website
 (LinkedIn, company forms...), with each job's apply link."""
@@ -46,6 +46,12 @@ class Outreach:
                    location="", remote=False, url=company.website or f"mailto:{company.email}", apply_url="",
                    apply_email=company.email, email_source="company list", description=desc, quick_score=0)
 
+    def _done(self, company) -> bool:
+        """Contacted (or maybe contacted: an interrupted send), or skipped by you."""
+        jid = job_id("open", company.email.lower())
+        job, app = self.ctx.store.get_job(jid), self.ctx.store.get_application(jid)
+        return bool(job and job.status == "skipped") or bool(app and app.status in ("applied", "sending"))
+
     def daily_open_applications(self) -> dict:
         prof = self.profiles.get()
         p = prof.preferences
@@ -58,15 +64,17 @@ class Outreach:
         start = time.monotonic()
         left = min(p.open_applications_per_day - self.open_applications_today(), p.daily_apply_cap - self.ctx.store.applied_today())
         sent, errors = [], []
-        for company in p.target_companies:
+        waiting = [c for c in p.target_companies if not self._done(c)]
+        waiting.sort(key=lambda c: self.ctx.store.get_job(job_id("open", c.email.lower())) is not None)  # new ones before retries
+        for company in waiting:
             if left <= 0 or time.monotonic() - start > self.ctx.settings.time_budget_s - 20:
                 break
             jid = job_id("open", company.email.lower())
-            if self.ctx.store.get_job(jid):
-                continue  # contacted (or tried) before: never twice
             try:
-                self.ctx.store.upsert_jobs([self._job_for(company, p.open_application_role)])
-                self.preparer.prepare(jid)
+                if not self.ctx.store.get_job(jid):
+                    self.ctx.store.upsert_jobs([self._job_for(company, p.open_application_role)])
+                if not self.ctx.store.get_application(jid):
+                    self.preparer.prepare(jid, start + self.ctx.settings.hard_limit_s - 10)  # leave time to send
                 self.applier.apply(jid)
                 sent.append(company.name)
                 left -= 1
@@ -75,7 +83,7 @@ class Outreach:
                 log.warning("open application to %s failed: %s", company.name, e)
         if sent:
             self.ctx.store.log("apply", f"Sent open applications to {', '.join(sent)}.")
-        remaining = sum(1 for c in p.target_companies if not self.ctx.store.get_job(job_id("open", c.email.lower())))
+        remaining = sum(1 for c in p.target_companies if not self._done(c))
         return {"sent": len(sent), "companies": sent, "errors": errors, "not_contacted_yet": remaining}
 
     # ---------- the to-do queue and the digest ----------
@@ -97,19 +105,26 @@ class Outreach:
         if self.ctx.store.logged_today("digest"):
             return {"sent": False, "reason": "already sent today"}
         items = [q for q in self.queue() if q["score"] >= self.profiles.get().preferences.min_score_to_prepare]
-        if not items:
+        held = self.applier.held_back() if self.profiles.get().preferences.autopilot else []
+        if not items and not held:
             return {"sent": False, "reason": "nothing waiting"}
-        lines = [f"{len(items)} job(s) are ready for you to submit. The cover letter and tailored resume are done; "
+        lines = [] if not items else [f"{len(items)} job(s) are ready for you to submit. The cover letter and tailored resume are done; "
                  "open the dashboard's Queue to copy them.", ""]
         for q in items[:15]:
             j = q["job"]
             lines += [f"- {j['title']} at {j['company']} (score {q['score']})", f"  Apply: {j['apply_url'] or j['url']}"]
+        if held:
+            lines += ["", f"{len(held)} more ask for an email to an address that doesn't match the company's name or website. "
+                          "Check the address before you send:"]
+            for job, score in held[:15]:
+                lines += [f"- {job.title} at {job.company} (score {score}): {job.apply_email}"]
+                lines += [f"  {s.app_url.rstrip('/')}/jobs/{job.id}"] if s.app_url else []
         if s.app_url:
             lines += ["", f"Queue: {s.app_url.rstrip('/')}/queue"]
-        msg = mailer.build_text_message(s, s.smtp_user, f"ApplyPilot: {len(items)} job(s) ready to submit", "\n".join(lines))
+        msg = mailer.build_text_message(s, s.smtp_user, f"ApplyPilot: {len(items) + len(held)} job(s) waiting for you", "\n".join(lines))
         try:
             self.ctx.send(s, msg)
         except Exception as e:  # noqa: BLE001
             raise AgentError(f"digest email failed: {e}") from e
-        self.ctx.store.log("digest", f"Emailed you a list of {len(items)} job(s) to submit.")
-        return {"sent": True, "jobs": len(items)}
+        self.ctx.store.log("digest", f"Emailed you a list of {len(items) + len(held)} job(s) to submit.")
+        return {"sent": True, "jobs": len(items) + len(held)}

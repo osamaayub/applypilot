@@ -16,9 +16,9 @@ function Text({ name, label, value, hint }: { name: string; label: string; value
   );
 }
 
-function Num({ name, label, value, max }: { name: string; label: string; value: number; max: number }) {
+function Num({ name, label, value, max, min = 0 }: { name: string; label: string; value: number; max: number; min?: number }) {
   return (
-    <label className="block space-y-1 text-sm">{label}<input name={name} type="number" min={0} max={max} defaultValue={value} className="field" /></label>
+    <label className="block space-y-1 text-sm">{label}<input name={name} type="number" min={min} max={max} defaultValue={value} className="field" /></label>
   );
 }
 
@@ -33,6 +33,7 @@ export function SettingsForm({ profile }: { profile: Profile }) {
         <Text name="locations" label="On-site cities that are fine" value={p.locations} hint="Remote jobs open to Pakistan are always included when Remote is on." />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="remote" defaultChecked={p.remote} /> Include remote jobs</label>
         <Text name="exclude" label="Skip jobs that mention" value={p.exclude} />
+        <Num name="max_job_age_days" label="Ignore jobs posted more than this many days ago" value={p.max_job_age_days} min={1} max={365} />
         <Text name="companies_greenhouse" label="Greenhouse company boards" value={p.companies_greenhouse} hint="The name in boards.greenhouse.io/NAME, e.g. vercel" />
         <Text name="companies_lever" label="Lever company boards" value={p.companies_lever} hint="The name in jobs.lever.co/NAME" />
         <Text name="companies_ashby" label="Ashby company boards" value={p.companies_ashby} hint="The name in jobs.ashbyhq.com/NAME" />
@@ -41,7 +42,7 @@ export function SettingsForm({ profile }: { profile: Profile }) {
         <h2 className="font-semibold">Autopilot</h2>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="autopilot" defaultChecked={p.autopilot} className="mt-1" />
-          <span>Send email applications automatically every morning, for jobs that ask for applications by email and score high enough.</span>
+          <span>Send email applications automatically every morning, for jobs that ask for applications by email and score high enough. If the address doesn&apos;t match the company, it waits for you.</span>
         </label>
         <Num name="min_score_to_apply" label="Lowest score to auto-apply" value={p.min_score_to_apply} max={100} />
         <Num name="daily_apply_cap" label="Most applications per day" value={p.daily_apply_cap} max={20} />

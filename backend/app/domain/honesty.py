@@ -3,7 +3,7 @@
 - A requirement only counts if its quote really appears in the resume.
 - A tailored bullet may reword and reorder, but may not add a number or a technology the original bullet
   (or, for technologies, the resume) doesn't have. If it does, the original bullet is used instead.
-- A cover letter sentence that adds a number or a technology not in the resume is removed.
+- A cover letter sentence that adds a number, technology, employer, degree or leadership claim is removed.
 - The score is computed here, not by the model."""
 
 import re
@@ -29,7 +29,28 @@ KNOWN_TECH = [
     "shopify", "wordpress", "salesforce", "stripe", "twilio", "figma", "jira",
     "next.js", "react", "clerk", "nextauth", "oauth2", "jwt", "mongoose", "pinecone",
 ]
-_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?(?:[kmb]\b)?", re.I)
+_NUM_WORDS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+              "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50",
+              "dozen": "dozen", "hundred": "hundred", "thousand": "thousand", "million": "million", "billion": "billion"}
+_WORD_NUM = re.compile(r"\b(" + "|".join(_NUM_WORDS) + r")s?\b", re.I)
+
+# Other ways people write the names in KNOWN_TECH.
+_ALIASES = [(re.compile(r"(?<![a-z0-9])" + a + r"(?![a-z0-9])"), b) for a, b in (
+    (r"react\.?js", "react"), (r"node ?js", "node.js"), (r"next ?js", "next.js"), (r"vue\.?js", "vue"), (r"angular\.?js", "angular"),
+    (r"express\.?js", "express"), (r"nest\.js", "nestjs"), (r"postgres", "postgresql"), (r"mongo(?: ?db)?", "mongodb"),
+    (r"k8s", "kubernetes"), (r"tailwind ?css", "tailwind"))]
+
+# Claims without a digit or a technology: allowed only when the resume makes the same kind of claim.
+_CLAIMS = {
+    "leading people": re.compile(r"\b(?:led|lead|leading|manag(?:ed|e|ing)|headed|heading|supervis(?:ed|e|ing))\b[^.!?]{0,40}\b(?:teams?|engineers|developers|people|department|staff)\b", re.I),
+    "a doctorate": re.compile(r"\b(?:ph\.?\s?d|doctorate)\b", re.I),
+    "a master's degree": re.compile(r"\b(?:master['’]?s|m\.?sc|mba)\b", re.I),
+    "a certification": re.compile(r"\bcertifi(?:ed|cations?|cates?)\b", re.I),
+}
+_EMPLOYER = re.compile(r"\b(?:[Aa]t|[Ww]orked (?:for|with)|[Ee]mployed by|[Jj]oined)\s+([A-Z][\w&-]*)")
+_FIRST_PERSON = re.compile(r"\b(?:i|my|me|we|our)\b", re.I)
+_YEARS = re.compile(r"(\d+)\s*\+?\s*(?:-\s*\d+\s*)?years?", re.I)
 
 
 def norm(text: str) -> str:
@@ -37,11 +58,37 @@ def norm(text: str) -> str:
 
 
 def numbers(text: str) -> set[str]:
-    return {m.replace(",", "") for m in _NUM.findall(text)}
+    """Every number, written in digits or in words."""
+    return {m.replace(",", "").lower() for m in _NUM.findall(text)} | {_NUM_WORDS[m.lower()] for m in _WORD_NUM.findall(text)}
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _years(text: str) -> int:
+    """The most years mentioned, in digits or in words."""
+    digits = _WORD_NUM.sub(lambda m: _NUM_WORDS[m.group(1).lower()], text)
+    return max((int(y) for y in _YEARS.findall(digits)), default=0)
+
+
+def unsupported_claims(text: str, source: str, company: str = "") -> set[str]:
+    """Team leadership, degrees, certifications and employers that the source text (the resume) doesn't have."""
+    out = {name for name, rx in _CLAIMS.items() if rx.search(text) and not rx.search(source)}
+    # Employers come from the resume's entry lines ("Title | Company | ..."): "Google Lighthouse" in a bullet is not a job at Google.
+    # Project lines list technologies there, so only the project's title counts.
+    head, _, rest = source.partition("\nPROJECTS\n")
+    projects, _, education = rest.partition("\nEDUCATION\n")
+    entries = [x for x in (head + "\n" + education).split("\n") if " | " in x] + [x.split(" | ")[0] for x in projects.split("\n") if " | " in x]
+    entries += _EMPLOYER.findall(source)
+    known = "|".join(_squash(x) for x in [*entries, company])
+    return out | {f"employer {m}" for m in _EMPLOYER.findall(text) if _squash(m) not in known}
 
 
 def _tech_in(text: str) -> set[str]:
     t = " " + norm(text) + " "
+    for rx, name in _ALIASES:
+        t = rx.sub(name, t)
     found = set()
     for term in KNOWN_TECH:
         # whole-word match; "go" must not match "good", "react" must not match "reaction"
@@ -79,24 +126,31 @@ def check_bullet(original: str, rewrite: str, allowed_tech: set[str]) -> tuple[b
     extra_tech = new_tech(rewrite, allowed_tech | _tech_in(original))
     if extra_tech:
         return False, f"added technologies {sorted(extra_tech)}"
+    if claims := unsupported_claims(rewrite, original):
+        return False, f"added claims {sorted(claims)}"
     if len(rewrite) > max(320, len(original) * 1.8):
         return False, "rewrite much longer than the original"
     return True, ""
 
 
-def clean_letter(letter: str, resume: Resume, job_text: str) -> tuple[str, list[str]]:
-    """Remove sentences that claim numbers or technologies the resume doesn't have.
-    The job's own technologies may be named only in a sentence that doesn't claim experience with them."""
-    allowed_nums = numbers(resume.as_text()) | numbers(job_text)
+def clean_letter(letter: str, resume: Resume, job_text: str, company: str = "") -> tuple[str, list[str]]:
+    """Remove sentences that claim numbers, technologies, titles or employers the resume doesn't have.
+    The job's own numbers may appear only in a sentence that isn't about the candidate."""
+    text = resume.as_text()
+    mine, theirs, my_years = numbers(text), numbers(job_text), _years(text)
     allowed_tech = resume_tech(resume)
     kept, notes = [], []
     for para in [p for p in letter.split("\n") if p.strip()]:
         out = []
         for sent in re.split(r"(?<=[.!?])\s+", para.strip()):
-            bad_nums = numbers(sent) - allowed_nums
+            about_me = _FIRST_PERSON.search(sent) or _YEARS.search(sent)
+            bad_nums = numbers(sent) - (mine if about_me else mine | theirs)
+            bad_claims = unsupported_claims(sent, text, company)
+            if about_me and _years(sent) > my_years:
+                bad_claims.add(f"{_years(sent)} years")
             bad_tech = new_tech(sent, allowed_tech)
-            if bad_nums or bad_tech:
-                notes.append(f"Removed a sentence with claims not in your resume: {sorted(bad_nums | bad_tech)}")
+            if bad_nums or bad_tech or bad_claims:
+                notes.append(f"Removed a sentence with claims not in your resume: {sorted(bad_nums | bad_tech | bad_claims)}")
                 continue
             out.append(sent)
         if out:
@@ -104,14 +158,33 @@ def clean_letter(letter: str, resume: Resume, job_text: str) -> tuple[str, list[
     return "\n\n".join(kept), notes
 
 
+def letter_words(letter: str) -> int:
+    """Words in a cover letter without its greeting and sign-off, to catch letters that say nothing."""
+    body = re.split(r"\n\s*(?:best regards|kind regards|regards|sincerely)\b", letter, flags=re.I)[0]
+    return len(re.sub(r"^\s*dear [^\n]*\n", "", body, flags=re.I).split())
+
+
+def _proves(r: Requirement, text: str) -> bool:
+    """The quote must be real, and a real quote about something else proves nothing."""
+    if not quote_in(r.quote, text):
+        return False
+    tech = _tech_in(r.skill)
+    if tech:
+        return bool(tech & _tech_in(text))
+    return len(norm(r.quote or "").split()) >= 3 or norm(r.skill) in norm(r.quote or "") or norm(r.quote or "") in norm(r.skill)
+
+
 def verify_requirements(reqs: list[Requirement], resume: Resume) -> list[Requirement]:
+    """Also: asking for more years than the resume states is a partial match at best."""
     text = resume.as_text()
+    my_years = _years(text)
     out = []
     for r in reqs:
-        ok = r.verdict != "no" and quote_in(r.quote, text)
+        ok = r.verdict != "no" and _proves(r, text)
+        verdict = "partial" if r.verdict == "yes" and _years(r.skill) > my_years else r.verdict
         out.append(r.model_copy(update={
             "verified": ok,
-            "verdict": r.verdict if ok or r.verdict == "no" else "no",
+            "verdict": verdict if ok or verdict == "no" else "no",
             "quote": r.quote if ok else None,
         }))
     return out

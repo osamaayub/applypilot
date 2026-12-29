@@ -93,9 +93,20 @@ async def mark_applied(job_id: str, a: AgentDep):
         raise http_error(e)
 
 
+@router.post("/jobs/{job_id}/not-sent")
+async def not_sent(job_id: str, a: AgentDep):
+    try:
+        return await run_in_threadpool(a.mark_not_sent, job_id)
+    except AgentError as e:
+        raise http_error(e)
+
+
 @router.post("/jobs/{job_id}/skip")
 async def skip(job_id: str, a: AgentDep):
-    await run_in_threadpool(a.skip, job_id)
+    try:
+        await run_in_threadpool(a.skip, job_id)
+    except AgentError as e:
+        raise http_error(e)
     return {"ok": True}
 
 
