@@ -86,7 +86,7 @@ class Settings(BaseSettings):
         if self.resend_api_key:
             return ("Resend can only email you until you verify a domain at resend.com/domains. Then set EMAIL_FROM "
                     "(for example jobs@yourdomain.com) in Vercel and redeploy")
-        return "email sending is off: add RESEND_API_KEY and EMAIL_FROM, or SMTP_USER and SMTP_PASSWORD (a Gmail app password), in Vercel"
+        return "Email sending is off: add RESEND_API_KEY and EMAIL_FROM, or SMTP_USER and SMTP_PASSWORD (a Gmail app password), in Vercel"
 
 
 @lru_cache

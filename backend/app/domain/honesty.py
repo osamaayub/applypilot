@@ -56,13 +56,14 @@ _YEARS = re.compile(r"(\d+)\s*\+?\s*(?:-\s*\d+\s*)?years?", re.I)
 
 
 # Models like typographic characters (non-breaking hyphens, narrow spaces) that quotes and the PDF font don't have.
-_PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u2018\u2019\u201a\u2032", "'"),
+_PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2212", "-"), **dict.fromkeys("\u2018\u2019\u201a\u2032", "'"),
                         **dict.fromkeys("\u201c\u201d\u201e\u2033", '"'), **dict.fromkeys("\u2022\u2023\u25aa\u00b7", "-"),
                         "\u2026": "...", "\u2192": "->", "\u2248": "~", "\u2265": ">=", "\u2264": "<="})
 
 
 def plain(text: str) -> str:
     """The same text with ordinary hyphens, quotes and spaces, and no invisible characters. Line breaks stay."""
+    text = re.sub(r"[ \u00a0\u2009\u202f]*[\u2014\u2015][ \u00a0\u2009\u202f]*", " - ", text)  # "stack\u2014key" must not become "stack-key"
     text = "".join(" " if unicodedata.category(c) == "Zs" else c for c in text.translate(_PLAIN))
     return "".join(c for c in text if unicodedata.category(c) != "Cf")
 
@@ -169,12 +170,39 @@ def check_bullet(original: str, rewrite: str, allowed_tech: set[str]) -> tuple[b
     return True, ""
 
 
+_IMPLIES = {"next.js": {"react", "javascript"}, "react": {"javascript"}, "typescript": {"javascript"}, "node.js": {"javascript"},
+            "express": {"node.js", "javascript"}, "mongoose": {"mongodb"}}
+
+
+def _entries(resume: Resume) -> list[tuple[re.Pattern, set[str]]]:
+    """How a letter would name each job and project, and the technologies the resume lists for it."""
+    out = []
+    for kind, items in (("job", resume.experience), ("project", resume.projects)):
+        for e in items:
+            name = e.org.split(",")[0].strip().split(" ")[0] if kind == "job" else e.title.split("(")[0].strip()
+            text = " ".join([e.title, e.org, *e.bullets])
+            tech = _tech_in(text)
+            if re.search(r"\bmern\b", text, re.I):
+                tech |= {"mongodb", "express", "react", "node.js"}
+            for t in list(tech):
+                tech |= _IMPLIES.get(t, set())
+            if len(name) >= 4:
+                out.append((re.compile(r"\b" + re.escape(name) + r"\b", re.I), tech))
+    return out
+
+
+def misplaced_tech(sentence: str, entries: list[tuple[re.Pattern, set[str]]]) -> set[str]:
+    """Technologies the sentence ties to a job or project whose resume entry doesn't mention them."""
+    named = [tech for rx, tech in entries if rx.search(sentence)]
+    return new_tech(sentence, set().union(*named)) if named else set()
+
+
 def clean_letter(letter: str, resume: Resume, job_text: str, company: str = "") -> tuple[str, list[str]]:
     """Remove sentences that claim numbers, technologies, titles or employers the resume doesn't have.
     The job's own numbers may appear only in a sentence that isn't about the candidate."""
     text = resume.as_text()
     mine, theirs, my_years = numbers(text), numbers(job_text), _years(text)
-    allowed_tech = resume_tech(resume)
+    allowed_tech, entries = resume_tech(resume), _entries(resume)
     kept, notes = [], []
     for para in [p for p in letter.split("\n") if p.strip()]:
         out = []
@@ -185,6 +213,9 @@ def clean_letter(letter: str, resume: Resume, job_text: str, company: str = "") 
             if about_me and _years(sent) > my_years:
                 bad_claims.add(f"{_years(sent)} years")
             bad_tech = new_tech(sent, allowed_tech)
+            if not bad_tech and (moved := misplaced_tech(sent, entries)):
+                notes.append(f"Removed a sentence that placed {sorted(moved)} in a job or project where your resume doesn't list it")
+                continue
             if bad_nums or bad_tech or bad_claims:
                 notes.append(f"Removed a sentence with claims not in your resume: {sorted(bad_nums | bad_tech | bad_claims)}")
                 continue
@@ -217,6 +248,12 @@ def _own_evidence(skill: str, text: str) -> str | None:
     return min((p for p in parts if tech and tech <= _tech_in(p)), key=len, default=None)
 
 
+def _written_out(skill: str, text: str) -> str | None:
+    """The skill exactly as the resume writes it, for example "Agile/Scrum"."""
+    m = re.search(r"(?<![a-z0-9])" + re.escape(norm(skill)) + r"(?![a-z0-9])", norm(text)) if len(norm(skill)) >= 3 else None
+    return plain(skill).strip() if m else None
+
+
 def verify_requirements(reqs: list[Requirement], resume: Resume) -> list[Requirement]:
     """Also: asking for more years than the resume states is a partial match at best."""
     text = resume.as_text()
@@ -224,8 +261,10 @@ def verify_requirements(reqs: list[Requirement], resume: Resume) -> list[Require
     out = []
     for r in reqs:
         quote = plain(r.quote) if r.quote else None
+        if r.verdict == "no" and _written_out(r.skill, text):
+            r = r.model_copy(update={"verdict": "yes"})  # the model overlooked it
         ok = r.verdict != "no" and _proves(r, text)
-        if not ok and r.verdict != "no" and (found := _own_evidence(r.skill, text)):
+        if not ok and r.verdict != "no" and (found := _own_evidence(r.skill, text) or _written_out(r.skill, text)):
             ok, quote = True, found
         verdict = "partial" if r.verdict == "yes" and _years(r.skill) > my_years else r.verdict
         out.append(r.model_copy(update={
