@@ -1,6 +1,8 @@
 """Step 1: find jobs. Read every source and store every job. The ones that fit Islamabad/remote and your
 roles are "new" (the agent works on them); the rest are saved as "filtered" and kept for 30 days."""
 
+from datetime import datetime, timedelta, timezone
+
 from app.domain.filters import fits, job_key, quick_score, select
 from app.domain.models import Job
 from app.infra.sources import job_id
@@ -30,9 +32,10 @@ class Finder:
                 rest.append(j.model_copy(update={"status": "filtered", "quick_score": quick_score(j, p.resume)}))
         new = self.ctx.store.upsert_jobs(kept)
         fixed = 0
+        saved_new = {j.id: j for j in self.ctx.store.list_jobs("new", 2000)}
         for j in kept:  # email rules improve over time: re-check jobs nobody has acted on yet
-            old = self.ctx.store.get_job(j.id)
-            if old and old.status == "new" and old.email_source in ("", "posting") and old.apply_email != j.apply_email:
+            old = saved_new.get(j.id)
+            if old and old.email_source in ("", "posting") and old.apply_email != j.apply_email:
                 self.ctx.store.set_apply_email(j.id, j.apply_email, "posting" if j.apply_email else "")
                 fixed += 1
         saved = self.ctx.store.upsert_jobs(rest)
@@ -47,7 +50,10 @@ class Finder:
         """Your preferences, the rules and a job's age change: judge saved jobs again. Returns (now fit, no longer fit)."""
         store, rows, back, out = self.ctx.store, [], 0, 0
         keys = store.known_keys()
-        for j in store.list_jobs("new", 2000) + store.list_jobs("filtered", 2000):
+        # Most filtered jobs have the wrong title or place: rule those out without loading their descriptions.
+        since = datetime.now(timezone.utc) - timedelta(days=p.preferences.max_job_age_days)
+        maybe = [store.get_job(j.id) for j in store.filtered_headers(since) if fits(j, p.preferences)][:300]
+        for j in store.list_jobs("new", 2000) + [j for j in maybe if j]:
             if j.source in OWN_CHOICE:
                 continue
             key = job_key(j.company, j.title)

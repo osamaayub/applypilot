@@ -39,7 +39,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<Result<T
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       const d = body?.detail;
-      return { ok: false, status: res.status, message: typeof d === "string" ? d : Array.isArray(d) ? `${d[0]?.loc?.at(-1)}: ${d[0]?.msg}` : "Something went wrong." };
+      return { ok: false, status: res.status, message: typeof d === "string" ? d : Array.isArray(d) ? `${d[0]?.loc?.at(-1)}: ${d[0]?.msg}` : res.status === 504 ? "This took too long and was stopped. Please try again." : "Something went wrong." };
     }
     return { ok: true, data: body as T };
   } catch {
