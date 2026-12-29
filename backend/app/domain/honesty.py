@@ -7,6 +7,7 @@
 - The score is computed here, not by the model."""
 
 import re
+from functools import lru_cache
 
 from app.domain.models import Requirement, Resume
 
@@ -85,14 +86,18 @@ def unsupported_claims(text: str, source: str, company: str = "") -> set[str]:
     return out | {f"employer {m}" for m in _EMPLOYER.findall(text) if _squash(m) not in known}
 
 
+# whole-word patterns, compiled once: a refresh checks about a thousand postings
+_TECH_RX = {t: re.compile(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])") for t in KNOWN_TECH}
+
+
 def _tech_in(text: str) -> set[str]:
     t = " " + norm(text) + " "
     for rx, name in _ALIASES:
         t = rx.sub(name, t)
     found = set()
-    for term in KNOWN_TECH:
+    for term, rx in _TECH_RX.items():
         # whole-word match; "go" must not match "good", "react" must not match "reaction"
-        if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", t):
+        if term in t and rx.search(t):  # the plain check first: it is much faster, and most terms are absent
             found.add(term)
     # "node" alone is how people write Node.js
     if re.search(r"(?<![a-z0-9])node(?![a-z0-9.])", t):
@@ -103,7 +108,12 @@ def _tech_in(text: str) -> set[str]:
 
 
 def resume_tech(resume: Resume) -> set[str]:
-    return _tech_in(resume.as_text())
+    return set(_tech_in_cached(resume.as_text()))
+
+
+@lru_cache(maxsize=64)
+def _tech_in_cached(text: str) -> frozenset[str]:
+    return frozenset(_tech_in(text))
 
 
 def new_tech(text: str, allowed: set[str]) -> set[str]:

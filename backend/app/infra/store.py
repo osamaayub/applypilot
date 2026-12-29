@@ -48,6 +48,7 @@ class Store(Protocol):
     def claim_for_sending(self, job_id: str) -> bool: ...
     def duplicate_of(self, job_id: str) -> Job | None: ...
     def known_keys(self) -> dict[str, set[str]]: ...
+    def filtered_headers(self, since: datetime) -> list[Job]: ...
     def set_fit(self, rows: list[tuple[str, str, int]]) -> None: ...
     def counts(self) -> dict[str, int]: ...
     def applied_today(self) -> int: ...
@@ -70,6 +71,10 @@ class Store(Protocol):
 def _day_start() -> datetime:
     now = datetime.now(timezone.utc)
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _utc(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
 class MemoryStore:
@@ -147,6 +152,10 @@ class MemoryStore:
             if j.status != "filtered" and (not j.created_at or j.created_at > cutoff) and (k := job_key(j.company, j.title)):
                 out.setdefault(k, set()).add(j.id)
         return out
+
+    def filtered_headers(self, since):
+        return [j.model_copy(update={"description": ""}) for j in self.jobs.values()
+                if j.status == "filtered" and ((j.posted_at or j.created_at) is None or _utc(j.posted_at or j.created_at) >= since)]
 
     def set_fit(self, rows):
         for job_id, status, score in rows:
@@ -253,16 +262,20 @@ class PgStore:
                 (json.dumps(p.model_dump(mode="json")),))
 
     def upsert_jobs(self, jobs):
-        new = 0
-        with self.pool.connection() as c:
-            for j in jobs:
-                cur = c.execute(
+        if not jobs:
+            return 0
+        with self.pool.connection() as c, c.cursor() as cur:
+            have = {r[0] for r in c.execute("SELECT id FROM jobs WHERE id = ANY(%s)", ([j.id for j in jobs],)).fetchall()}
+            fresh = list({j.id: j for j in reversed(jobs) if j.id not in have}.values())
+            if not fresh:
+                return 0
+            # one batch: a round trip per job took most of the function's 60 seconds
+            cur.executemany(
                     """INSERT INTO jobs (id, source, title, company, location, remote, url, apply_url, apply_email, email_source, description, posted_at, quick_score, status)
                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
-                    (j.id, j.source, j.title[:300], j.company[:300], j.location[:300], j.remote, j.url, j.apply_url, j.apply_email,
-                     j.email_source or ("posting" if j.apply_email else ""), j.description[:20000], j.posted_at, j.quick_score, j.status))
-                new += cur.rowcount
-        return new
+                    [(j.id, j.source, j.title[:300], j.company[:300], j.location[:300], j.remote, j.url, j.apply_url, j.apply_email,
+                     j.email_source or ("posting" if j.apply_email else ""), j.description[:20000], j.posted_at, j.quick_score, j.status) for j in fresh])
+            return max(cur.rowcount, 0)
 
     _COLS = "id, source, title, company, location, remote, url, apply_url, apply_email, email_source, description, posted_at, quick_score, status, created_at"
 
@@ -336,6 +349,11 @@ class PgStore:
             if k := job_key(company, title):
                 out.setdefault(k, set()).add(i)
         return out
+
+    def filtered_headers(self, since):
+        """Filtered jobs that are still recent, without their long descriptions."""
+        cols = self._COLS.replace("description", "'' AS description")
+        return [self._job(r) for r in self._q(f"SELECT {cols} FROM jobs WHERE status = 'filtered' AND coalesce(posted_at, created_at) >= %s", (since,), "all")]
 
     def set_fit(self, rows):
         if rows:

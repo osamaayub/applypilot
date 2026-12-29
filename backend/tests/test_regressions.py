@@ -392,3 +392,16 @@ def test_odd_characters_do_not_break_refresh_or_email(anyagent):
 def test_counts_are_not_capped(anyagent):
     anyagent.store.upsert_jobs([job(id=f"f{i}", status="filtered", quick_score=90) for i in range(1000)] + [job(id=f"n{i}", quick_score=1) for i in range(20)])
     assert anyagent.store.counts() == {"filtered": 1000, "new": 20}
+
+
+def test_refresh_stays_fast_with_thousands_of_saved_jobs(anyagent):
+    """The live site has 8,000 filtered jobs; re-reading them all once pushed a refresh past Vercel's 60 seconds."""
+    a = anyagent
+    text = ("We build products with React and Node.js for customers worldwide. You must enjoy teamwork. " * 70)[:6000]
+    a.store.upsert_jobs([job(id=f"o{i}", company=f"O{i}", title="Sales Manager", status="filtered", description=text) for i in range(8000)])
+    feed = [job(id=f"n{i}", company=f"N{i}", title="React Developer" if i % 9 == 0 else "Accountant", description=text) for i in range(900)]
+    a.fetch = lambda p: (feed, {})
+    start = time.monotonic()
+    out = a.refresh()
+    assert out["new"] == 100 and out["filtered_saved"] == 800
+    assert time.monotonic() - start < 10
