@@ -1,6 +1,7 @@
 """Settings from the environment. Nothing here is required at boot, so /api/health always answers and
 says what's missing; features that need a value (AI, email, database) refuse with a clear message instead."""
 
+from email.utils import parseaddr
 from functools import lru_cache
 from typing import Literal
 
@@ -22,6 +23,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
 
     # Email applications. Unset = the agent never sends anything (it still prepares documents).
+    # Resend (resend.com) is used when its key is set. To write to companies it needs a domain you verified there.
+    resend_api_key: str | None = None
+    email_from: str | None = None  # an address on that domain, e.g. jobs@yourdomain.com
+    notify_email: str | None = None  # where your daily digest goes; empty = the email on your resume
+    # Or Gmail:
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
     smtp_user: str | None = None  # your Gmail address
@@ -58,7 +64,29 @@ class Settings(BaseSettings):
 
     @property
     def email_ready(self) -> bool:
+        """Can the agent write to companies?"""
+        if self.resend_api_key:
+            address = parseaddr(self.email_from or "")[1]
+            return "@" in address and not address.lower().endswith("@resend.dev")  # resend.dev only delivers to yourself
         return bool(self.smtp_user and self.smtp_password)
+
+    @property
+    def can_notify(self) -> bool:
+        """Can the agent write to you?"""
+        return bool(self.resend_api_key or (self.smtp_user and self.smtp_password))
+
+    @property
+    def from_address(self) -> str:
+        if self.resend_api_key:
+            return parseaddr(self.email_from or "")[1] or "onboarding@resend.dev"
+        return self.smtp_user or ""
+
+    @property
+    def email_help(self) -> str:
+        if self.resend_api_key:
+            return ("Resend can only email you until you verify a domain at resend.com/domains. Then set EMAIL_FROM "
+                    "(for example jobs@yourdomain.com) in Vercel and redeploy")
+        return "email sending is off: add RESEND_API_KEY and EMAIL_FROM, or SMTP_USER and SMTP_PASSWORD (a Gmail app password), in Vercel"
 
 
 @lru_cache

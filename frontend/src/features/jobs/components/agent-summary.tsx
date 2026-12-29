@@ -12,7 +12,7 @@ export function AgentSummary({ status }: { status: AgentStatus }) {
         <div className="mt-3 flex flex-wrap gap-2">
           <Pill tone={status.ai_ready ? "green" : "rose"}>{status.ai_ready ? "AI ready" : "AI not set up: add GROQ_API_KEY"}</Pill>
           <Pill tone={status.autopilot ? "green" : "slate"}>Autopilot {status.autopilot ? "on" : "off"}</Pill>
-          <Pill tone={status.email_ready ? "green" : "amber"}>{status.email_ready ? "Email sending ready" : "Email sending not set up"}</Pill>
+          <Pill tone={status.email_ready ? "green" : "amber"}>{status.email_ready ? "Email sending ready" : status.can_notify ? "Email to you only: verify a domain" : "Email sending not set up"}</Pill>
           <Pill tone="indigo">Applied today: {status.applied_today}</Pill>
         </div>
       </div>

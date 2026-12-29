@@ -5,6 +5,7 @@ person using it has signed in: X-Session-Token) and cron_only (Vercel Cron's CRO
 
 import hmac
 import logging
+import threading
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -43,9 +44,14 @@ def build_auth():
     return None
 
 
+_building = threading.Lock()
+
+
 def get_agent(request: Request) -> Agent:
     if not getattr(request.app.state, "agent", None):  # tests inject their own
-        request.app.state.agent = build_agent()
+        with _building:
+            if not getattr(request.app.state, "agent", None):
+                request.app.state.agent = build_agent()
     return request.app.state.agent
 
 

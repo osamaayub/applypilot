@@ -34,7 +34,7 @@ export async function saveLetter(jobId: string, _: ActionState, form: FormData):
 }
 
 export async function applyByEmail(jobId: string): Promise<ActionState> {
-  return run(`/api/jobs/${encodeURIComponent(jobId)}/apply`, { method: "POST" }, "Sent from your Gmail.", [`/jobs/${jobId}`, "/"]);
+  return run(`/api/jobs/${encodeURIComponent(jobId)}/apply`, { method: "POST" }, "Sent.", [`/jobs/${jobId}`, "/"]);
 }
 
 export async function markApplied(jobId: string): Promise<ActionState> {

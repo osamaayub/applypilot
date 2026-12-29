@@ -334,10 +334,10 @@ def test_ai_never_starts_what_it_cannot_finish():
     chain = RunnableLambda(bad)
     with pytest.raises(ValueError):
         llm.invoke(chain, {}, time.monotonic() + 60, wait_s=0)
-    assert len(calls) == 3
+    assert len(calls) == 4
     with pytest.raises(TimeoutError):
         llm.invoke(chain, {}, time.monotonic() + llm.ATTEMPT_S - 1)
-    assert len(calls) == 3
+    assert len(calls) == 4
     assert Settings(_env_file=None).hard_limit_s < 60
 
 
@@ -439,3 +439,117 @@ def test_misquoted_but_true_skill_counts(resume):
     r = one("AI/LLM integration (OpenAI, Anthropic)")
     assert r.verdict == "yes" and "Anthropic" in r.quote
     assert one("Kubernetes and Docker").verdict == "no" and one("Leadership").verdict == "no"
+
+
+# ---------- Resend ----------
+RESEND = dict(groq_api_key="x", resend_api_key="re_test", email_from="Alex <jobs@alex.dev>", smtp_user=None, smtp_password=None)
+
+
+def test_resend_needs_a_domain_to_write_to_companies():
+    assert Settings(_env_file=None, **RESEND).email_ready
+    for sender in (None, "onboarding@resend.dev"):
+        s = Settings(_env_file=None, **{**RESEND, "email_from": sender})
+        assert not s.email_ready and s.can_notify and "resend.com/domains" in s.email_help
+        assert s.from_address == "onboarding@resend.dev"
+
+
+def _post(reply, seen=None):
+    import httpx
+
+    def handler(req):
+        if seen is not None:
+            seen.append(req)
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(reply, json={"message": "nope"})
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_resend_request():
+    import base64
+    import json
+
+    s = Settings(_env_file=None, **RESEND, sender_name="Ayub, Osama")
+    msg = mailer.build_message(s, "hr@acme.io", "Hi", "Body \u2013 text", b"%PDF-1", "CV.pdf", reply_to="alex@gmail.com")
+    seen = []
+    mailer._send_resend(s, msg, _post(200, seen))
+    mailer._send_resend(s, msg, _post(200, seen))
+    d = json.loads(seen[0].content)
+    assert d["from"] == '"Ayub, Osama" <jobs@alex.dev>' and d["to"] == ["hr@acme.io"] and d["reply_to"] == "alex@gmail.com"
+    assert d["text"].strip() == "Body \u2013 text" and base64.b64decode(d["attachments"][0]["content"]) == b"%PDF-1"
+    assert seen[0].headers["authorization"] == "Bearer re_test"
+    assert seen[0].headers["idempotency-key"] == seen[1].headers["idempotency-key"]
+
+
+def test_resend_failures_are_told_apart():
+    import httpx
+
+    s = Settings(_env_file=None, **RESEND)
+    msg = mailer.build_text_message(s, "a@b.co", "s", "b")
+    for reply, error in [(403, RuntimeError), (429, RuntimeError), (500, mailer.Unconfirmed), (409, mailer.Unconfirmed),
+                         (httpx.ReadTimeout("x"), mailer.Unconfirmed), (httpx.ConnectError("x"), ConnectionError)]:
+        with pytest.raises(error):
+            mailer._send_resend(s, msg, _post(reply))
+
+
+def test_replies_go_to_the_resume_address(agent):
+    agent.s = Settings(_env_file=None, **RESEND)
+    ready(agent)
+    agent.apply("j1")
+    assert agent.sent[0]["Reply-To"] == "alex.morgan@example.com" and "jobs@alex.dev" in agent.sent[0]["From"]
+    agent.store.upsert_jobs([job(id="q", company="Q", apply_email="")])
+    agent.prepare("q")
+    agent.s = Settings(_env_file=None, **{**RESEND, "email_from": None})
+    assert agent.daily_outreach()["digest"]["sent"] and agent.sent[-1]["To"] == "alex.morgan@example.com"
+
+
+# ---------- Groq limits, cold starts ----------
+class Limited(Exception):
+    status_code = 429
+
+
+def test_rate_limit_waits_as_long_as_asked(monkeypatch):
+    waits, calls = [], []
+    monkeypatch.setattr(llm.time, "sleep", waits.append)
+
+    def f(_):
+        calls.append(1)
+        if len(calls) == 1:
+            raise Limited("Limit 8000. Please try again in 11.8125s. Need more tokens?")
+        return "ok"
+
+    assert llm.invoke(RunnableLambda(f), {}, time.monotonic() + 54) == "ok"
+    assert 11.8 < waits[-1] < 13
+    calls.clear()
+    with pytest.raises(Limited):  # not enough time left to wait: say so now instead of being cut off
+        llm.invoke(RunnableLambda(f), {}, time.monotonic() + 20)
+    assert len(calls) == 1
+
+
+def test_bad_tool_call_is_asked_another_way():
+    def bad(_):
+        raise ValueError("400 tool call validation failed")
+
+    assert llm.invoke([RunnableLambda(bad), RunnableLambda(lambda _: "ok")], {}, time.monotonic() + 54, wait_s=0) == "ok"
+    ways = llm.chains(llm.chat_model(Settings(_env_file=None, groq_api_key="x")))["tailor"]
+    assert len(ways) == 2
+
+
+@pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+def test_two_cold_starts_do_not_deadlock():
+    from app.infra.store import PgStore
+
+    PgStore(URL)._q("DROP TABLE IF EXISTS sessions, users, events, applications, jobs, profile CASCADE")
+    errors, stores = [], []
+
+    def start():
+        try:
+            stores.append(PgStore(URL))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    ts = [threading.Thread(target=start) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errors and len(stores) == 8
