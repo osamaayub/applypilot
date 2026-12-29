@@ -405,3 +405,37 @@ def test_refresh_stays_fast_with_thousands_of_saved_jobs(anyagent):
     out = a.refresh()
     assert out["new"] == 100 and out["filtered_saved"] == 800
     assert time.monotonic() - start < 10
+
+
+# ---------- found with the first real AI output ----------
+FANCY = "Full\u2011Stack, multi\u2011role, 2\u202fyears, \u201cbest\u201d \u2013 a\u00a0b\u200b \u2022 it\u2019s\u2026"
+
+
+def test_typographic_characters_become_plain():
+    assert honesty.plain(FANCY) == 'Full-Stack, multi-role, 2 years, "best" - a b - it\'s...'
+    assert honesty.plain("caf\u00e9\nline") == "caf\u00e9\nline"
+    assert "?" not in pdf._t(FANCY + " \u0141\u00f3d\u017a \U0001f680 \u4f60")
+    assert honesty.quote_in("role\u2011based access\u202fcontrol", "Clerk role-based access control (RBAC)")
+
+
+def test_prepared_documents_are_plain_and_keep_your_rank(anyagent, resume):
+    from app.infra.llm import BulletOut
+
+    a = anyagent
+    o = resume.bullets()[0][1]
+    a.chains = fake_chains(resume, headline="Senior Full\u2011Stack Engineer | Next.js, React",
+                           bullets_override=[BulletOut(id="e0.0", text=o.replace("-", "\u2011"))])
+    app = ready(a)
+    assert app.tailored.headline == "Full-Stack Engineer | Next.js, React"
+    assert {b.id: b.text for b in app.tailored.bullets}["e0.0"] == o
+    earned = resume.model_copy(update={"headline": "Senior Engineer"})
+    assert honesty.drop_unearned_rank("Senior Engineer | React", earned) == "Senior Engineer | React"
+
+
+def test_misquoted_but_true_skill_counts(resume):
+    def one(skill):
+        return honesty.verify_requirements([Requirement(skill=skill, importance="nice", verdict="yes", quote="made up words here")], resume)[0]
+
+    r = one("AI/LLM integration (OpenAI, Anthropic)")
+    assert r.verdict == "yes" and "Anthropic" in r.quote
+    assert one("Kubernetes and Docker").verdict == "no" and one("Leadership").verdict == "no"
