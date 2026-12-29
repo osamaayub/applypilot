@@ -74,7 +74,8 @@ MATCH = ChatPromptTemplate.from_messages([
 
 LETTER = ChatPromptTemplate.from_messages([
     ("system", "You write a cover letter for the candidate, in first person, plain and specific, about 180 to 230 words. "
-               "Use ONLY facts from the resume: no new numbers, employers, tools or achievements. If the job asks for "
+               "Use ONLY facts from the resume: no new numbers, employers, tools or achievements. When you name a job or project, "
+               "mention only the tools listed under that same entry; other skills go in a sentence without an employer. If the job asks for "
                "something the resume doesn't show, don't claim it; you may say you are keen to learn it. Open with why this "
                "role and company, then 2 or 3 resume facts that match the job's needs, then a short close inviting a call. "
                "The first line inside <job> names the role and the company. Simple English, no em dashes, no cliches like 'I am writing to express'. " + UNTRUSTED),

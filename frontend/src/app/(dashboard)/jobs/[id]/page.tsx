@@ -29,7 +29,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="glass rounded-2xl p-6">
             <h2 className="mb-3 font-semibold">Cover letter</h2>
-            <LetterForm jobId={job.id} initial={app.cover_letter} locked={app.status === "applied" || app.status === "sending"} />
+            <LetterForm key={app.created_at} jobId={job.id} initial={app.cover_letter} locked={app.status === "applied" || app.status === "sending"} />
           </section>
           <RequirementsCard requirements={app.requirements} />
           <TailoredResume tailored={app.tailored} resume={app.resume ?? (profile.ok ? profile.data.resume : null)} />

@@ -553,3 +553,29 @@ def test_two_cold_starts_do_not_deadlock():
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert not errors and len(stores) == 8
+
+
+# ---------- found by reading a real letter ----------
+def test_letter_keeps_tools_with_their_job(resume):
+    def clean(s):
+        return honesty.clean_letter(s, resume, "", "Wansom AI")
+
+    text, notes = clean("My work at Cogilent Solutions involved Next.js, Clerk RBAC and PostgreSQL integration.")
+    assert text == "" and "postgresql" in notes[0]
+    for fine in ("At Cogilent I improved a Next.js platform with React.", "I also know PostgreSQL and Docker.",
+                 "In DevFlow I used the OpenAI and Anthropic APIs."):
+        assert clean(fine)[0] == fine
+
+
+def test_dash_between_words_keeps_its_spaces():
+    assert honesty.plain("integration\u2014key parts \u2014 of") == "integration - key parts - of"
+    assert honesty.plain("2018\u20132023") == "2018-2023"
+
+
+def test_skill_written_on_the_resume_is_never_missing(resume):
+    def one(skill, verdict):
+        return honesty.verify_requirements([Requirement(skill=skill, importance="nice", verdict=verdict, quote=None)], resume)[0]
+
+    group = resume.skills[-1].items[-1]
+    assert one(group, "no").verdict == "yes" and one(group, "yes").verified
+    assert one("Kubernetes", "no").verdict == "no" and one("Java", "no").verdict == "no"

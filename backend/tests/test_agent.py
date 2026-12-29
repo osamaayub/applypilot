@@ -80,7 +80,7 @@ def test_email_not_configured(agent):
     agent.s = agent.s.model_copy(update={"smtp_password": None})
     agent.store.upsert_jobs([job()])
     agent.prepare("j1")
-    with pytest.raises(AgentError, match="email sending is off"):
+    with pytest.raises(AgentError, match="Email sending is off"):
         agent.apply("j1")
     assert agent.sent == []
 
