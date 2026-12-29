@@ -31,6 +31,11 @@ class Resume(BaseModel):
     projects: list[Entry] = []
     education: list[Entry] = []
 
+    def email(self) -> str:
+        """The candidate's own address, where replies should go."""
+        found = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", " ".join(self.contact))
+        return found.group(0) if found else ""
+
     def bullets(self) -> list[tuple[str, str]]:
         """Every bullet with a stable id: e0.1 = experience 0, bullet 1; p2.0 = project 2, bullet 0."""
         out = []

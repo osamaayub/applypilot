@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import AgentDep, frontend_only, signed_in, http_error
 from app.domain.models import ImportRequest
+from app.infra.llm import is_rate_limit
 from app.services.agent import AgentError
 
 router = APIRouter(prefix="/api", dependencies=[Depends(frontend_only), Depends(signed_in)])
@@ -62,6 +63,8 @@ async def prepare(job_id: str, a: AgentDep):
         raise http_error(e)
     except Exception as e:  # noqa: BLE001
         log.exception("prepare failed")
+        if is_rate_limit(e):
+            raise HTTPException(429, "Groq's free limit for this minute is used up. Please wait a minute and try again.")
         raise HTTPException(502, f"The AI request failed, please try again ({type(e).__name__})")
 
 

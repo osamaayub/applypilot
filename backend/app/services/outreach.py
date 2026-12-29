@@ -100,7 +100,7 @@ class Outreach:
 
     def daily_digest(self) -> dict:
         s = self.ctx.settings
-        if not s.email_ready:
+        if not s.can_notify:
             return {"sent": False, "reason": "email is not configured"}
         if self.ctx.store.logged_today("digest"):
             return {"sent": False, "reason": "already sent today"}
@@ -121,7 +121,8 @@ class Outreach:
                 lines += [f"  {s.app_url.rstrip('/')}/jobs/{job.id}"] if s.app_url else []
         if s.app_url:
             lines += ["", f"Queue: {s.app_url.rstrip('/')}/queue"]
-        msg = mailer.build_text_message(s, s.smtp_user, f"ApplyPilot: {len(items) + len(held)} job(s) waiting for you", "\n".join(lines))
+        me = s.notify_email or s.smtp_user or self.profiles.get().resume.email()
+        msg = mailer.build_text_message(s, me, f"ApplyPilot: {len(items) + len(held)} job(s) waiting for you", "\n".join(lines))
         try:
             self.ctx.send(s, msg)
         except Exception as e:  # noqa: BLE001

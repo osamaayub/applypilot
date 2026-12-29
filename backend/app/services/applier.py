@@ -1,5 +1,5 @@
 """Step 3: apply. Email applications only for postings that ask for email, exactly once (atomic claim in
-the store), within the daily cap, from your own Gmail. Everything else is applied to by you, then marked."""
+the store), within the daily cap, from your own address. Everything else is applied to by you, then marked."""
 
 import logging
 import re
@@ -19,7 +19,7 @@ log = logging.getLogger("applypilot.apply")
 
 SENDING_MINUTES = 5  # after this an unfinished send has certainly stopped
 UNSURE = ("this application is already being sent, or was interrupted while sending. If it stays like this, look in your "
-          "Gmail Sent folder, then choose \"It was sent\" or \"It was not sent\"")
+          "Gmail Sent folder (or Emails at resend.com), then choose \"It was sent\" or \"It was not sent\"")
 
 
 class Applier:
@@ -38,7 +38,7 @@ class Applier:
         if not job.apply_email:
             raise AgentError("this posting has no application email; use the apply link")
         if not self.ctx.settings.email_ready:
-            raise AgentError("email sending is off: add SMTP_USER and SMTP_PASSWORD (a Gmail app password) in Vercel")
+            raise AgentError(self.ctx.settings.email_help)
         if honesty.letter_words(app.cover_letter) < 10:
             raise AgentError("the cover letter is empty: rewrite or edit it first")
         cap = self.profiles.get().preferences.daily_apply_cap
@@ -54,11 +54,11 @@ class Applier:
         try:
             sender = self.ctx.settings if self.ctx.settings.sender_name else self.ctx.settings.model_copy(update={"sender_name": resume.name})
             msg = mailer.build_message(sender, job.apply_email, f"Application: {job.title} - {resume.name}", app.cover_letter,
-                                       self.preparer.resume_pdf(job_id), filename)
+                                       self.preparer.resume_pdf(job_id), filename, reply_to=resume.email())
             self.ctx.send(sender, msg)
         except mailer.Unconfirmed as e:
             self.ctx.store.save_application(app.model_copy(update={"error": str(e)[:300]}), replacing=("sending",))
-            self.ctx.store.log("error", f"Not sure whether the email to {job.company} was sent: check your Gmail Sent folder.")
+            self.ctx.store.log("error", f"Not sure whether the email to {job.company} was sent: check your Gmail Sent folder or Emails at resend.com.")
             raise AgentError(UNSURE) from e
         except Exception as e:  # noqa: BLE001
             failed = app.model_copy(update={"status": "failed", "error": str(e)[:300], "channel": "email"})

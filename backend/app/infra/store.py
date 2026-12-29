@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at timestamptz NOT NULL DEFAULT now());
 """
 
+# The last things DDL adds. Extend this when DDL grows.
+READY = """SELECT to_regclass('sessions') IS NOT NULL AND to_regclass('events') IS NOT NULL AND EXISTS (
+           SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'jobs' AND column_name = 'email_source')"""
 EDITABLE = ("prepared", "failed")  # an application that is being sent, or was sent, is never overwritten
 DUPLICATE_DAYS = 180  # the same role at the same company counts as the same job for this long
 
@@ -242,7 +245,11 @@ class PgStore:
 
         self.pool = ConnectionPool(url, min_size=0, max_size=4, open=True, kwargs={"autocommit": True})
         with self.pool.connection() as c:
-            c.execute(DDL)
+            if c.execute(READY).fetchone()[0]:
+                return
+            with c.transaction():  # one at a time: two cold starts altering the tables at once deadlock
+                c.execute("SELECT pg_advisory_xact_lock(727400)")
+                c.execute(DDL)
 
     def _q(self, sql: str, args=(), fetch: str | None = None):
         with self.pool.connection() as c:

@@ -23,4 +23,4 @@ export type Application = {
   resume?: Resume | null;
   status: "prepared" | "sending" | "applied" | "failed"; channel: "" | "email" | "manual"; error: string; applied_at: string | null; created_at: string | null;
 };
-export type AgentStatus = { counts: Partial<Record<Status, number>>; email_ready: boolean; ai_ready: boolean; autopilot: boolean; applied_today: number; events: { at: string; kind: string; message: string }[] };
+export type AgentStatus = { counts: Partial<Record<Status, number>>; email_ready: boolean; can_notify: boolean; email_help: string; ai_ready: boolean; autopilot: boolean; applied_today: number; events: { at: string; kind: string; message: string }[] };

@@ -34,7 +34,7 @@ flowchart LR
   I[Pasted LinkedIn / Indeed / Upwork job] --> DB
   R -->|location + role filter,<br/>quick stack score| DB[(Neon Postgres)]
   P --> M[LangChain + Groq:<br/>match, cover letter, tailor] --> H{Honesty checks<br/>in Python} --> DB
-  A -->|posting or company site gives an email,<br/>score high enough,<br/>under daily cap| G[Your Gmail, SMTP]
+  A -->|posting or company site gives an email,<br/>score high enough,<br/>under daily cap| G[Resend or your Gmail]
   O -->|open applications to your company list,<br/>daily digest of form-only jobs| G
   DB --> UI[Next.js dashboard]
 ```
@@ -64,7 +64,7 @@ backend/app/
     store.py           Postgres (and an in-memory store for tests)
     llm.py             LangChain prompts and structured-output chains (Groq, Gemini, Ollama)
     sources/           one module per job board + shared helpers
-    mailer.py, pdf.py  Gmail SMTP, the one-page resume PDF
+    mailer.py, pdf.py  Resend or Gmail SMTP, the one-page resume PDF
   core/                settings (nothing required at boot) and security helpers
   data/                anonymized sample resume (your real one lives in the database)
 
@@ -117,7 +117,7 @@ Gmail. For everything else it prepares the cover letter and tailored PDF, and gi
 | FastAPI + LangChain structured output | Every AI answer is a validated Pydantic object, never text to parse |
 | Groq free tier (`openai/gpt-oss-120b`) | Free; Gemini or a local Ollama model are a one-line switch |
 | No vector store here | A resume is ~30 lines: the model sees all of it with ids, and quotes are verified against it. (FitScore, the sister project, shows the RAG version.) |
-| Up to three tries, 14 s each | Free models sometimes return output that doesn't fit the schema; no try starts that couldn't finish within 54 s |
+| Up to four tries, 14 s each, waiting as long as Groq asks | Free models sometimes return output that doesn't fit the schema; no try starts that couldn't finish within 54 s |
 | fpdf2 for the PDF | Pure Python, tiny, fast in a serverless function |
 | Neon Postgres | Real database with atomic updates for at-most-once sending |
 
@@ -157,7 +157,7 @@ the PDF, and API auth (OIDC and cron secret).
 Two Vercel projects from this repo: **backend** (root `backend`, Python) and **frontend** (root `frontend`, Next.js).
 
 Backend env: `GROQ_API_KEY`, `DATABASE_URL`, `CRON_SECRET`, `OIDC_ISSUER=https://oidc.vercel.com/<team>`,
-`OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `SMTP_USER`, `SMTP_PASSWORD`.
+`OIDC_AUDIENCE=https://vercel.com/<team>`, `OIDC_PROJECT=<frontend project name>`, and optionally `RESEND_API_KEY` with `EMAIL_FROM` (an address on a domain verified in Resend), or `SMTP_USER`, `SMTP_PASSWORD`.
 The crons in `backend/vercel.json` run at 07:00, 08:00, 09:00 and 10:00 Pakistan time (refresh, prepare, apply, outreach). On Vercel's free plan each may start any time within its hour, so each has its own hour to keep them in order.
 
 Frontend env: `API_URL=https://<backend>.vercel.app`. Open the site once and create your account; sign-up then closes.
